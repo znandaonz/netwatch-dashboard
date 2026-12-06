@@ -1,47 +1,128 @@
-# NetPulse Monitor — Cisco IOS Network Monitoring Dashboard
+# NetWatch — Network Monitoring Dashboard
 
-A clean, beginner-friendly network monitoring dashboard built as a student portfolio project.
+A network monitoring dashboard built to explore network engineering, infrastructure monitoring, and automation.
+
+NetWatch provides centralized visibility into network devices, telemetry, interface status, network topology, and alerts.
 
 ## Tech Stack
 
-- **Backend**: Python + Flask + APScheduler (60-second background polling)
-- **Device Polling**: Netmiko (SSH for Cisco IOS)
-- **Database**: SQLite (`network_monitor.db`)
-- **Frontend**: Single HTML page (`templates/index.html`) with Tailwind CSS (CDN), vanilla JavaScript, and Chart.js
+| Layer | Technology |
+|---|---|
+| Backend | Python, Flask |
+| Frontend | React, TypeScript |
+| Build Tool | Vite |
+| Database | SQLite |
+| Network Automation | Netmiko, SSH |
+| Network Monitoring | ICMP, SNMP |
+| Testing | Pytest |
+| Version Control | Git, GitHub |
 
-## Project Files
+## Features
 
-- `app.py` — Flask server, API routes, and APScheduler background job
-- `poller.py` — Netmiko SSH connection logic and Cisco IOS CLI output parsers
-- `database.py` — SQLite schema initialization and parameterized query helpers
-- `devices.json` — List of monitored Cisco IOS devices (`name`, `ip`)
-- `templates/index.html` — Responsive dark/light dashboard UI with Chart.js CPU history
-- `requirements.txt` — Python package dependencies
+- Network device inventory management
+- Device reachability and polling status
+- CPU, memory, latency, and packet-loss monitoring
+- Interface and network topology monitoring
+- Alert management and lifecycle tracking
+- Telemetry freshness detection
+- Simulated polling for development and testing
+- REST API integration between frontend and backend
 
-## Quick Start (Python / Flask)
+## Architecture
 
-1. Create and activate a virtual environment:
-   ```bash
-   python3 -m venv venv
-   source venv/bin/activate
-   ```
-2. Install Python dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
-3. Copy `.env.example` to `.env` and add your Cisco SSH credentials:
-   ```bash
-   cp .env.example .env
-   ```
-   *(If you don't have physical Cisco routers handy, set `SIMULATE_POLLING=true` in `.env` to test the UI locally.)*
-4. Start the Flask app:
-   ```bash
-   python app.py
-   ```
-5. Open `http://localhost:5000` in your browser.
+- **Frontend:** React and TypeScript dashboard served through Vite.
+- **Backend:** Flask API handles device monitoring, polling, and application logic.
+- **Database:** SQLite stores device inventory, polling history, interfaces, topology, and alerts.
+- **Collectors:** Network data collection through ICMP, SSH, and SNMP where configured.
 
-## API Endpoints
+## Project Structure
 
-- `GET /api/devices/latest` — Latest poll status, CPU (5s / 1m / 5m), interface counts, uptime, and errors for every device
-- `GET /api/history/<device>` — Last 60 poll records for a specific device
-- `POST /api/poll` — Trigger an immediate polling cycle
+```text
+netwatch-dashboard/
+├── netpulse/
+│   ├── api/
+│   ├── collectors/
+│   ├── db/
+│   └── services/
+├── src/
+│   ├── components/
+│   ├── pages/
+│   ├── api/
+│   └── types/
+├── tests/
+├── templates/
+├── app.py
+├── database.py
+├── poller.py
+├── package.json
+├── requirements.txt
+├── .env.example
+└── README.md
+```
+
+## Getting Started
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/znandaonz/netwatch-dashboard.git
+cd netwatch-dashboard
+```
+
+### 2. Set up Python
+
+Windows PowerShell:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+### 3. Configure environment variables
+
+Copy `.env.example` to `.env` and configure the required settings.
+
+For development without physical network devices, simulated polling can be enabled.
+
+### 4. Install frontend dependencies
+
+```powershell
+npm ci
+```
+
+### 5. Start the backend
+
+```powershell
+python app.py
+```
+
+Backend: `http://localhost:5000`
+
+### 6. Start the frontend
+
+Open another terminal:
+
+```powershell
+npm run dev
+```
+
+Frontend: `http://localhost:3000`
+
+## Run Tests
+
+```powershell
+python -m pytest -v
+```
+
+## Project Status
+
+NetWatch is an actively developed learning and portfolio project focused on network engineering, monitoring reliability, infrastructure, and automation.
+
+Features and architecture may evolve as development continues.
+
+## Author
+
+**Zwe Nanda Thu**
+
+GitHub: [@znandaonz](https://github.com/znandaonz)
