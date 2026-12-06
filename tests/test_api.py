@@ -1,0 +1,672 @@
+"""Integration tests for the unified Flask REST API."""
+
+import json
+import sqlite3
+import threading
+import time
+
+import pytest
+
+from app import create_app
+from netpulse.collectors.base import IcmpResult, TelemetryResult
+from netpulse.config import load_config
+from netpulse.db.repositories import save_poll, upsert_device_interfaces, upsert_topology_links
+from netpulse.services import poller_service
+
+
+def _make_test_client(tmp_path, monkeypatch, simulate: bool = True):
+    db_file = tmp_path / "test_api.db"
+    devices_file = tmp_path / "devices.json"
+    devices_file.write_text(
+        json.dumps(
+            [
+                {"name": "Core-Router-01", "ip": "10.10.1.1"},
+                {"name": "Branch-Router-02", "ip": "192.168.50.1"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv("NETPULSE_DB_PATH", str(db_file))
+    monkeypatch.setenv("DEVICES_FILE", str(devices_file))
+    monkeypatch.setenv("SIMULATE_POLLING", "true" if simulate else "false")
+    monkeypatch.setenv("CISCO_SSH_USERNAME", "")
+    monkeypatch.setenv("CISCO_SSH_PASSWORD", "")
+
+    cfg = load_config()
+    flask_app = create_app(cfg, start_jobs=False)
+    flask_app.config["TESTING"] = True
+    return flask_app.test_client()
+
+
+def test_fresh_install_bootstraps_json_once_and_keeps_database_inventory_authoritative(
+    tmp_path, monkeypatch
+):
+    db_file = tmp_path / "fresh_inventory.db"
+    devices_file = tmp_path / "devices.json"
+    original_inventory = [{"name": "Seed-Router", "ip": "10.1.0.1"}]
+    devices_file.write_text(json.dumps(original_inventory), encoding="utf-8")
+    monkeypatch.setenv("NETPULSE_DB_PATH", str(db_file))
+    monkeypatch.setenv("DEVICES_FILE", str(devices_file))
+    monkeypatch.setenv("SIMULATE_POLLING", "true")
+
+    first_app = create_app(load_config(), start_jobs=False)
+    with first_app.test_client() as client:
+        inventory = client.get("/api/devices").get_json()
+        assert [device["device_name"] for device in inventory] == ["Seed-Router"]
+
+        changed = client.patch("/api/devices/Seed-Router", json={"location": "Rack-A"})
+        assert changed.status_code == 200
+
+    # A restart must preserve DB edits even if the bootstrap file changes.
+    devices_file.write_text(
+        json.dumps(
+            [
+                {"name": "Seed-Router", "ip": "10.1.0.99"},
+                {"name": "Late-Json-Device", "ip": "10.1.0.2"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    second_app = create_app(load_config(), start_jobs=False)
+    with second_app.test_client() as client:
+        existing = client.get("/api/devices/Seed-Router").get_json()["device"]
+        assert existing["ip"] == "10.1.0.1"
+        assert existing["location"] == "Rack-A"
+
+        deleted = client.delete("/api/devices/Seed-Router")
+        assert deleted.status_code == 200
+
+    # Neither the deleted seed nor newly added JSON entries may be re-imported.
+    third_app = create_app(load_config(), start_jobs=False)
+    with third_app.test_client() as client:
+        assert client.get("/api/devices").get_json() == []
+
+
+def test_existing_database_migration_preserves_inventory_and_skips_json_seed(
+    tmp_path, monkeypatch
+):
+    db_file = tmp_path / "existing_inventory.db"
+    devices_file = tmp_path / "devices.json"
+    devices_file.write_text(
+        json.dumps(
+            [
+                {"name": "Configured-Router", "ip": "10.2.0.99"},
+                {"name": "Previously-Deleted", "ip": "10.2.0.2"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    # Model a pre-marker installation whose database has operator-edited
+    # inventory. The JSON file is stale and must not override or add devices.
+    conn = sqlite3.connect(db_file)
+    conn.execute(
+        """
+        CREATE TABLE devices (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            ip TEXT NOT NULL,
+            hostname TEXT,
+            device_type TEXT NOT NULL DEFAULT 'cisco_ios',
+            role TEXT NOT NULL DEFAULT 'router',
+            vendor TEXT DEFAULT 'Cisco',
+            model TEXT,
+            os_version TEXT,
+            location TEXT,
+            poll_mode TEXT NOT NULL DEFAULT 'auto',
+            ssh_port INTEGER NOT NULL DEFAULT 22,
+            ssh_username TEXT,
+            ssh_password_env TEXT,
+            snmp_enabled INTEGER NOT NULL DEFAULT 0,
+            snmp_version TEXT NOT NULL DEFAULT '2c',
+            snmp_port INTEGER NOT NULL DEFAULT 161,
+            snmp_community_env TEXT,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO devices (
+            name, ip, hostname, device_type, role, vendor, location, poll_mode,
+            ssh_port, ssh_username, ssh_password_env, snmp_enabled, snmp_version,
+            snmp_port, snmp_community_env, enabled, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "Configured-Router", "10.2.0.1", "router-actual", "cisco_ios", "switch",
+            "Example Networks", "Rack-B", "live", 2222, "monitor", "ROUTER_PASSWORD",
+            1, "2c", 1161, "ROUTER_SNMP", 1,
+            "2026-01-01T00:00:00+00:00", "2026-01-02T00:00:00+00:00",
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setenv("NETPULSE_DB_PATH", str(db_file))
+    monkeypatch.setenv("DEVICES_FILE", str(devices_file))
+    monkeypatch.setenv("SIMULATE_POLLING", "true")
+
+    migrated_app = create_app(load_config(), start_jobs=False)
+    with migrated_app.test_client() as client:
+        detail = client.get("/api/devices/Configured-Router").get_json()["device"]
+        assert detail["ip"] == "10.2.0.1"
+        assert detail["hostname"] == "router-actual"
+        assert detail["role"] == "switch"
+        assert detail["vendor"] == "Example Networks"
+        assert detail["location"] == "Rack-B"
+        assert detail["poll_mode"] == "live"
+        assert detail["ssh_port"] == 2222
+        assert detail["ssh_username"] == "monitor"
+        assert detail["ssh_password_env"] == "ROUTER_PASSWORD"
+        assert detail["snmp_enabled"] is True
+        assert detail["snmp_version"] == "2c"
+        assert detail["snmp_port"] == 1161
+        assert detail["snmp_community_env"] == "ROUTER_SNMP"
+
+        assert [d["device_name"] for d in client.get("/api/devices").get_json()] == [
+            "Configured-Router"
+        ]
+
+    # Reinitializing after migration must not import stale JSON entries either.
+    restarted_app = create_app(load_config(), start_jobs=False)
+    with restarted_app.test_client() as client:
+        names = [d["device_name"] for d in client.get("/api/devices").get_json()]
+        assert names == ["Configured-Router"]
+
+
+def test_health_overview_poll_topology_and_alerts_simulated(tmp_path, monkeypatch):
+    client = _make_test_client(tmp_path, monkeypatch, simulate=True)
+
+    health = client.get("/api/health")
+    assert health.status_code == 200
+    assert health.get_json()["status"] == "ok"
+
+    poll_resp = client.post("/api/poll")
+    assert poll_resp.status_code == 200
+    poll_json = poll_resp.get_json()
+    assert poll_json["status"] == "completed"
+    assert poll_json["polled"] == 2
+
+    latest = client.get("/api/devices/latest").get_json()
+    assert len(latest) == 2
+    assert all(row["data_source"] == "simulated" for row in latest)
+
+    overview = client.get("/api/overview").get_json()
+    assert overview["total_devices"] == 2
+    assert overview["simulated_devices"] == 2
+    assert overview["live_devices"] == 0
+    assert 0.0 <= overview["health_score"] <= 100.0
+
+    fleet_hist = client.get("/api/history/fleet?minutes=60")
+    assert fleet_hist.status_code == 200
+    assert len(fleet_hist.get_json()) >= 1
+
+    detail = client.get("/api/devices/Core-Router-01").get_json()
+    assert len(detail["interfaces"]) >= 1
+    assert len(detail["neighbors"]) >= 1
+
+    topo = client.get("/api/topology").get_json()
+    assert topo["summary"]["link_count"] >= 1
+    assert topo["summary"]["simulated_links"] >= 1
+
+    alerts = client.get("/api/alerts?status=active").get_json()
+    assert any(a["device_name"] == "Branch-Router-02" for a in alerts)
+    alert_id = alerts[0]["id"]
+
+    ack = client.post(f"/api/alerts/{alert_id}/acknowledge", json={"actor": "tester"})
+    assert ack.status_code == 200
+    assert ack.get_json()["status"] == "acknowledged"
+
+    res = client.post(f"/api/alerts/{alert_id}/resolve", json={"actor": "tester"})
+    assert res.status_code == 200
+    assert res.get_json()["status"] == "resolved"
+
+
+def test_device_crud_and_live_probe_labeling(tmp_path, monkeypatch):
+    client = _make_test_client(tmp_path, monkeypatch, simulate=False)
+
+    # Validation checks
+    bad = client.post("/api/devices", json={"name": "BadHost", "ip": "10.0.0.1; rm -rf"})
+    assert bad.status_code == 400
+
+    created = client.post(
+        "/api/devices",
+        json={"name": "Lab-Linux-01", "ip": "127.0.0.1", "role": "server", "device_type": "linux"},
+    )
+    assert created.status_code == 201
+
+    dup = client.post("/api/devices", json={"name": "Lab-Linux-01", "ip": "127.0.0.1"})
+    assert dup.status_code == 409
+
+    # Mock real ICMP probe to test live telemetry path deterministically
+    monkeypatch.setattr(
+        "netpulse.services.poller_service.probe_icmp",
+        lambda ip, count=3, timeout_seconds=1.5: IcmpResult(
+            reachable=True,
+            latency_ms=1.4,
+            latency_min_ms=1.1,
+            latency_max_ms=1.8,
+            jitter_ms=0.35,
+            packet_loss_pct=0.0,
+        ),
+    )
+
+    live_poll = client.post("/api/devices/Lab-Linux-01/poll")
+    assert live_poll.status_code == 200
+    payload = live_poll.get_json()
+    assert payload["data_source"] == "live"
+    assert payload["reachable"] is True
+    assert payload["latency_ms"] == 1.4
+    assert payload["execution_status"] == "completed"
+    assert payload["failure_category"] is None
+    assert payload["poll_duration_ms"] >= 0
+
+    history = client.get("/api/history/Lab-Linux-01?limit=10&minutes=60")
+    assert history.status_code == 200
+    assert len(history.get_json()) == 1
+
+    patched = client.patch("/api/devices/Lab-Linux-01", json={"location": "Rack-B"})
+    assert patched.status_code == 200
+    assert patched.get_json()["location"] == "Rack-B"
+
+    deleted = client.delete("/api/devices/Lab-Linux-01")
+    assert deleted.status_code == 200
+    assert client.get("/api/history/Lab-Linux-01").status_code == 404
+
+
+def test_unreachable_device_is_completed_measurement_not_failed_execution(tmp_path, monkeypatch):
+    client = _make_test_client(tmp_path, monkeypatch, simulate=False)
+    monkeypatch.setattr(
+        "netpulse.services.poller_service.probe_icmp",
+        lambda ip, count=3, timeout_seconds=1.5: IcmpResult(
+            reachable=False,
+            packet_loss_pct=100.0,
+            error="ICMP unreachable (100% packet loss)",
+        ),
+    )
+
+    response = client.post("/api/devices/Branch-Router-02/poll")
+    assert response.status_code == 200
+    result = response.get_json()
+    assert result["reachable"] is False
+    assert result["execution_status"] == "completed"
+    assert result["failure_category"] is None
+    assert result["poll_duration_ms"] >= 0
+
+
+def test_partial_collection_failure_is_recorded_with_safe_category(tmp_path, monkeypatch):
+    db_file = tmp_path / "partial_poll.db"
+    devices_file = tmp_path / "devices.json"
+    devices_file.write_text(
+        json.dumps([{"name": "Core-Router-01", "ip": "10.10.1.1"}]),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("NETPULSE_DB_PATH", str(db_file))
+    monkeypatch.setenv("DEVICES_FILE", str(devices_file))
+    monkeypatch.setenv("SIMULATE_POLLING", "false")
+    monkeypatch.setenv("CISCO_SSH_USERNAME", "test-monitor")
+    monkeypatch.setenv("CISCO_SSH_PASSWORD", "test-password")
+    flask_app = create_app(load_config(), start_jobs=False)
+
+    monkeypatch.setattr(
+        "netpulse.services.poller_service.probe_icmp",
+        lambda ip, count=3, timeout_seconds=1.5: IcmpResult(
+            reachable=True, latency_ms=2.1, packet_loss_pct=0.0
+        ),
+    )
+
+    def timeout_ssh(**kwargs):
+        raise TimeoutError("sensitive connection detail should not be persisted")
+
+    monkeypatch.setattr("netpulse.services.poller_service.collect_cisco_ssh", timeout_ssh)
+
+    with flask_app.test_client() as client:
+        response = client.post("/api/devices/Core-Router-01/poll")
+        assert response.status_code == 200
+        result = response.get_json()
+        assert result["reachable"] is True
+        assert result["execution_status"] == "partial"
+        assert result["failure_category"] == "timeout"
+        assert result["poll_duration_ms"] >= 0
+        assert "sensitive connection detail" not in str(result)
+
+
+def test_unexpected_collector_exception_is_persisted_as_failed_with_unknown_reachability(
+    tmp_path, monkeypatch
+):
+    client = _make_test_client(tmp_path, monkeypatch, simulate=False)
+
+    def fail_probe(*args, **kwargs):
+        raise RuntimeError("private internal exception text")
+
+    monkeypatch.setattr("netpulse.services.poller_service.probe_icmp", fail_probe)
+
+    response = client.post("/api/devices/Core-Router-01/poll")
+    assert response.status_code == 200
+    result = response.get_json()
+    assert result["reachable"] is None
+    assert result["execution_status"] == "failed"
+    assert result["failure_category"] == "collector_exception"
+    assert result["error"] == "Polling collection failed."
+    assert result["poll_duration_ms"] >= 0
+    assert "private internal exception text" not in str(result)
+
+    history = client.get("/api/history/Core-Router-01?limit=5").get_json()
+    assert len(history) == 1
+    assert history[0]["execution_status"] == "failed"
+    assert history[0]["reachable"] is None
+    assert client.get("/api/alerts?device_name=Core-Router-01").get_json() == []
+    overview = client.get("/api/overview").get_json()
+    assert overview["unknown_devices"] == 2
+    assert overview["offline_devices"] == 0
+
+
+def test_stale_device_telemetry_is_unknown_and_not_offline(tmp_path, monkeypatch):
+    client = _make_test_client(tmp_path, monkeypatch, simulate=True)
+    db_path = str(tmp_path / "test_api.db")
+    save_poll(
+        db_path, device_name="Core-Router-01", device_ip="10.10.1.1",
+        timestamp="2020-01-01T00:00:00+00:00", reachable=False,
+        execution_status="completed", packet_loss_pct=100.0,
+    )
+    result = next(row for row in client.get("/api/devices/latest").get_json() if row["device_name"] == "Core-Router-01")
+    assert result["freshness_status"] == "stale"
+    assert result["reachable"] is None
+    overview = client.get("/api/overview").get_json()
+    assert overview["stale_devices"] == 1
+    assert overview["offline_devices"] == 0
+    assert overview["health_score"] is None
+
+
+def test_failed_latest_attempt_keeps_fresh_successful_sample_separate(tmp_path, monkeypatch):
+    client = _make_test_client(tmp_path, monkeypatch, simulate=True)
+    db_path = str(tmp_path / "test_api.db")
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc).isoformat()
+    save_poll(db_path, device_name="Core-Router-01", device_ip="10.10.1.1", timestamp=now,
+              reachable=True, cpu_5s=21.0, execution_status="completed")
+    save_poll(db_path, device_name="Core-Router-01", device_ip="10.10.1.1", timestamp=now,
+              reachable=False, execution_status="failed", failure_category="timeout")
+    result = next(row for row in client.get("/api/devices/latest").get_json() if row["device_name"] == "Core-Router-01")
+    assert result["reachable"] is True
+    assert result["cpu_5s"] == 21.0
+    assert result["latest_attempt_execution_status"] == "failed"
+    assert result["freshness_status"] == "fresh"
+
+
+def test_successful_empty_interface_and_topology_snapshots_mark_unknown_and_preserve_rows(tmp_path, monkeypatch):
+    client = _make_test_client(tmp_path, monkeypatch, simulate=True)
+    db_path = str(tmp_path / "test_api.db")
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc).isoformat()
+    upsert_device_interfaces(db_path, "Core-Router-01", [{"name": "Gi0/0", "oper_status": "down"}], now, "live")
+    upsert_topology_links(db_path, "Core-Router-01", [{"source_interface": "Gi0/0", "target_device": "Neighbor", "target_interface": "Gi0/1", "protocol": "cdp", "status": "up"}], now, "live")
+    upsert_device_interfaces(db_path, "Core-Router-01", [], now, "live")
+    upsert_topology_links(db_path, "Core-Router-01", [], now, "live")
+    detail = client.get("/api/devices/Core-Router-01").get_json()
+    intf = next(i for i in detail["interfaces"] if i["name"] == "Gi0/0")
+    assert intf["oper_status"] == "unknown"
+    assert intf["freshness_status"] == "fresh"
+    link = next(l for l in detail["neighbors"] if l["target_device"] == "Neighbor")
+    assert link["status"] == "unknown"
+    assert link["freshness_status"] == "fresh"
+
+
+def test_failed_collections_do_not_reconcile_interface_or_topology_observations(tmp_path, monkeypatch):
+    client = _make_test_client(tmp_path, monkeypatch, simulate=False)
+    db_path = str(tmp_path / "test_api.db")
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc).isoformat()
+    upsert_device_interfaces(db_path, "Core-Router-01", [{"name": "Gi0/0", "oper_status": "down"}], now, "live")
+    upsert_topology_links(db_path, "Core-Router-01", [{"source_interface": "Gi0/0", "target_device": "Neighbor", "target_interface": "Gi0/1", "protocol": "cdp", "status": "up"}], now, "live")
+    monkeypatch.setattr(
+        poller_service,
+        "collect_live_device_telemetry",
+        lambda device, config: TelemetryResult(
+            device_name=device["name"], device_ip=device["ip"], timestamp=now,
+            reachable=None, execution_status="failed", failure_category="timeout",
+            interfaces_collected=False, topology_collected=False,
+        ),
+    )
+    assert client.post("/api/devices/Core-Router-01/poll").status_code == 200
+    detail = client.get("/api/devices/Core-Router-01").get_json()
+    intf = next(i for i in detail["interfaces"] if i["name"] == "Gi0/0")
+    link = next(l for l in detail["neighbors"] if l["target_device"] == "Neighbor")
+    assert intf["oper_status"] == "down"
+    assert link["status"] == "up"
+
+
+def test_stale_interface_and_topology_observations_are_unknown_not_down(tmp_path, monkeypatch):
+    client = _make_test_client(tmp_path, monkeypatch, simulate=True)
+    db_path = str(tmp_path / "test_api.db")
+    old = "2020-01-01T00:00:00+00:00"
+    upsert_device_interfaces(db_path, "Core-Router-01", [{"name": "Gi0/0", "oper_status": "down"}], old, "live")
+    upsert_topology_links(db_path, "Core-Router-01", [{"source_interface": "Gi0/0", "target_device": "Neighbor", "target_interface": "Gi0/1", "protocol": "cdp", "status": "up"}], old, "live")
+    interfaces = client.get("/api/devices/Core-Router-01/interfaces").get_json()
+    intf = next(i for i in interfaces if i["name"] == "Gi0/0")
+    link = next(l for l in client.get("/api/topology").get_json()["links"] if l["target_device"] == "Neighbor")
+    assert intf["freshness_status"] == "stale"
+    assert intf["oper_status"] == "unknown"
+    assert link["freshness_status"] == "stale"
+    assert link["status"] == "unknown"
+
+
+def test_fleet_poll_summary_counts_attempt_statuses_and_known_reachability(tmp_path, monkeypatch):
+    client = _make_test_client(tmp_path, monkeypatch, simulate=True)
+    created = client.post(
+        "/api/devices",
+        json={"name": "Lab-Device-03", "ip": "10.10.3.1"},
+    )
+    assert created.status_code == 201
+
+    results = {
+        "Core-Router-01": ("completed", True),
+        "Branch-Router-02": ("partial", False),
+        "Lab-Device-03": ("failed", None),
+    }
+
+    def fake_poll(device, config):
+        status, reachable = results[device["name"]]
+        return TelemetryResult(
+            device_name=device["name"],
+            device_ip=device["ip"],
+            timestamp="2026-12-06T00:00:00+00:00",
+            reachable=reachable,
+            execution_status=status,
+        )
+
+    monkeypatch.setattr(poller_service, "poll_and_persist_device", fake_poll)
+
+    summary = client.post("/api/poll").get_json()
+    assert summary["attempted"] == 3
+    assert summary["polled"] == 3
+    assert summary["completed"] == 1
+    assert summary["partial"] == 1
+    assert summary["failed"] == 1
+    assert summary["online"] == 1
+    assert summary["offline"] == 1
+
+
+def test_manual_and_fleet_polling_do_not_overlap(tmp_path, monkeypatch):
+    db_file = tmp_path / "test_concurrency.db"
+    devices_file = tmp_path / "devices.json"
+    devices_file.write_text(
+        json.dumps(
+            [
+                {"name": "Core-Router-01", "ip": "10.10.1.1"},
+                {"name": "Branch-Router-02", "ip": "192.168.50.1"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("NETPULSE_DB_PATH", str(db_file))
+    monkeypatch.setenv("DEVICES_FILE", str(devices_file))
+    monkeypatch.setenv("SIMULATE_POLLING", "true")
+
+    cfg = load_config()
+    flask_app = create_app(cfg, start_jobs=False)
+    flask_app.config["TESTING"] = True
+
+    entered = threading.Event()
+    release = threading.Event()
+    orig_poll_device = poller_service.poll_and_persist_device
+
+    def slow_poll_device(device, config):
+        entered.set()
+        assert release.wait(timeout=5)
+        return orig_poll_device(device, config)
+
+    monkeypatch.setattr(poller_service, "poll_and_persist_device", slow_poll_device)
+
+    # 1. Start fleet poll in background and block it mid-flight
+    fleet_responses = []
+
+    def run_fleet():
+        with flask_app.test_client() as c:
+            fleet_responses.append(c.post("/api/poll"))
+
+    t_fleet = threading.Thread(target=run_fleet)
+    t_fleet.start()
+    assert entered.wait(timeout=5)
+
+    with flask_app.test_client() as client:
+        assert client.get("/api/health").get_json()["is_polling"] is True
+
+        # Manual poll of an existing device must not overlap -> 409 Conflict
+        manual_conflict = client.post("/api/devices/Core-Router-01/poll")
+        assert manual_conflict.status_code == 409
+        assert manual_conflict.get_json()["status"] == "already_running"
+
+        # Unknown device still returns 404 even while a poll is active
+        unknown = client.post("/api/devices/Does-Not-Exist/poll")
+        assert unknown.status_code == 404
+
+        # Sync fleet poll also reports already_running
+        sync_conflict = client.post("/api/poll")
+        assert sync_conflict.status_code == 200
+        assert sync_conflict.get_json()["status"] == "already_running"
+
+    release.set()
+    t_fleet.join(timeout=5)
+    assert fleet_responses[0].status_code == 200
+    assert fleet_responses[0].get_json()["status"] == "completed"
+    assert not poller_service.is_polling_active()
+
+    # 2. Now start manual single-device poll and block it mid-flight
+    entered.clear()
+    release.clear()
+    manual_responses = []
+
+    def run_manual():
+        with flask_app.test_client() as c:
+            manual_responses.append(c.post("/api/devices/Core-Router-01/poll"))
+
+    t_manual = threading.Thread(target=run_manual)
+    t_manual.start()
+    assert entered.wait(timeout=5)
+
+    with flask_app.test_client() as client:
+        assert client.get("/api/health").get_json()["is_polling"] is True
+
+        # Fleet poll (sync and async) and another manual poll must not overlap
+        assert client.post("/api/poll").get_json()["status"] == "already_running"
+        async_resp = client.post("/api/poll?async=true")
+        assert async_resp.status_code == 202
+        assert async_resp.get_json()["status"] == "already_running"
+
+        other_manual = client.post("/api/devices/Branch-Router-02/poll")
+        assert other_manual.status_code == 409
+        assert other_manual.get_json()["status"] == "already_running"
+
+    release.set()
+    t_manual.join(timeout=5)
+    assert manual_responses[0].status_code == 200
+    assert manual_responses[0].get_json()["device_name"] == "Core-Router-01"
+    assert not poller_service.is_polling_active()
+
+
+def test_async_poll_race_condition_and_lock_recovery(tmp_path, monkeypatch):
+    db_file = tmp_path / "test_async_race.db"
+    devices_file = tmp_path / "devices.json"
+    devices_file.write_text(
+        json.dumps([{"name": "Core-Router-01", "ip": "10.10.1.1"}]),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("NETPULSE_DB_PATH", str(db_file))
+    monkeypatch.setenv("DEVICES_FILE", str(devices_file))
+    monkeypatch.setenv("SIMULATE_POLLING", "true")
+
+    cfg = load_config()
+    flask_app = create_app(cfg, start_jobs=False)
+    flask_app.config["TESTING"] = True
+
+    entered = threading.Event()
+    release = threading.Event()
+    orig_poll_device = poller_service.poll_and_persist_device
+    call_count = 0
+    count_lock = threading.Lock()
+
+    def counted_slow_poll(device, config):
+        nonlocal call_count
+        with count_lock:
+            call_count += 1
+        entered.set()
+        assert release.wait(timeout=5)
+        return orig_poll_device(device, config)
+
+    monkeypatch.setattr(poller_service, "poll_and_persist_device", counted_slow_poll)
+
+    workers = 6
+    barrier = threading.Barrier(workers)
+    results = []
+    results_lock = threading.Lock()
+
+    def fire_async():
+        with flask_app.test_client() as c:
+            barrier.wait(timeout=5)
+            resp = c.post("/api/poll?async=true")
+            with results_lock:
+                results.append((resp.status_code, resp.get_json()["status"]))
+
+    threads = [threading.Thread(target=fire_async) for _ in range(workers)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=5)
+
+    assert len(results) == workers
+    assert all(code == 202 for code, _ in results)
+    statuses = [st for _, st in results]
+    assert statuses.count("started") == 1
+    assert statuses.count("already_running") == workers - 1
+
+    assert entered.wait(timeout=5)
+    release.set()
+
+    deadline = time.monotonic() + 5.0
+    while poller_service.is_polling_active() and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+    assert not poller_service.is_polling_active()
+    assert call_count == 1
+
+    # Verify lock is always released if an error occurs inside a manual poll
+    def failing_poll(device, config):
+        raise RuntimeError("simulated collector crash")
+
+    monkeypatch.setattr(poller_service, "poll_and_persist_device", failing_poll)
+    with flask_app.test_client() as client:
+        with pytest.raises(RuntimeError):
+            client.post("/api/devices/Core-Router-01/poll")
+    assert not poller_service.is_polling_active()
+
+    # Subsequent poll works cleanly after failure
+    monkeypatch.setattr(poller_service, "poll_and_persist_device", orig_poll_device)
+    with flask_app.test_client() as client:
+        ok = client.post("/api/devices/Core-Router-01/poll")
+        assert ok.status_code == 200
+        assert ok.get_json()["device_name"] == "Core-Router-01"
