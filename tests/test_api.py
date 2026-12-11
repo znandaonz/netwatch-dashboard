@@ -278,6 +278,60 @@ def test_device_crud_and_live_probe_labeling(tmp_path, monkeypatch):
     assert client.get("/api/history/Lab-Linux-01").status_code == 404
 
 
+@pytest.mark.parametrize(
+    "payload,expected",
+    [
+        ({"ssh_port": 2222, "snmp_port": "1161", "device_type": "linux", "snmp_version": "2c"}, 201),
+        ({"ssh_port": "not-a-port"}, 400),
+        ({"ssh_port": -1}, 400),
+        ({"snmp_port": 65536}, 400),
+        ({"device_type": "unsupported"}, 400),
+        ({"snmp_version": "3"}, 400),
+        ({"ssh_port": None}, 400),
+    ],
+)
+def test_create_device_validates_collector_fields(tmp_path, monkeypatch, payload, expected):
+    client = _make_test_client(tmp_path, monkeypatch)
+    response = client.post("/api/devices", json={"name": "Validated-Device", "ip": "10.0.0.10", **payload})
+    assert response.status_code == expected
+    if expected == 201:
+        device = response.get_json()
+        assert device["ssh_port"] == 2222
+        assert device["snmp_port"] == 1161
+        assert device["device_type"] == "linux"
+        assert device["snmp_version"] == "2c"
+    else:
+        assert "error" in response.get_json()
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        {"ssh_port": 2200, "snmp_port": 1162, "device_type": "cisco_ios", "snmp_version": "2c"},
+        {"ssh_port": "invalid"},
+        {"ssh_port": -22},
+        {"snmp_port": 65536},
+        {"device_type": "windows"},
+        {"snmp_version": "3"},
+        {"snmp_version": None},
+    ],
+)
+def test_patch_device_validates_collector_fields(tmp_path, monkeypatch, updates):
+    client = _make_test_client(tmp_path, monkeypatch)
+    created = client.post("/api/devices", json={"name": "Patch-Device", "ip": "10.0.0.11"})
+    assert created.status_code == 201
+
+    response = client.patch("/api/devices/Patch-Device", json=updates)
+    valid = all(value not in ("invalid", "windows", "3", None) for value in updates.values())
+    valid = valid and updates.get("ssh_port") != -22 and updates.get("snmp_port") != 65536
+    assert response.status_code == (200 if valid else 400)
+    if valid:
+        for key, value in updates.items():
+            assert response.get_json()[key] == value
+    else:
+        assert "error" in response.get_json()
+
+
 def test_unreachable_device_is_completed_measurement_not_failed_execution(tmp_path, monkeypatch):
     client = _make_test_client(tmp_path, monkeypatch, simulate=False)
     monkeypatch.setattr(
