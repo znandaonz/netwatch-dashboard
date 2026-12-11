@@ -41,6 +41,43 @@ from netpulse.services.poller_service import (
 
 VALID_ROLES = {"router", "switch", "firewall", "server", "gateway"}
 VALID_POLL_MODES = {"auto", "live", "simulated"}
+VALID_DEVICE_TYPES = {"cisco_ios", "linux"}
+VALID_SNMP_VERSIONS = {"2c"}
+
+
+def _validate_device_fields(body: Dict[str, Any], *, creating: bool = False) -> Optional[Dict[str, Any]]:
+    """Validate collector-related device fields and return a JSON error if invalid."""
+    for field, default in (("ssh_port", 22), ("snmp_port", 161)):
+        if field not in body:
+            if creating:
+                body[field] = default
+            continue
+        value = body[field]
+        if isinstance(value, bool) or not isinstance(value, (int, str)):
+            return {"error": f"'{field}' must be an integer between 1 and 65535."}
+        if isinstance(value, str) and not value.strip().isdigit():
+            return {"error": f"'{field}' must be an integer between 1 and 65535."}
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            return {"error": f"'{field}' must be an integer between 1 and 65535."}
+        if not 1 <= value <= 65535:
+            return {"error": f"'{field}' must be an integer between 1 and 65535."}
+        body[field] = value
+
+    for field, allowed, default in (
+        ("device_type", VALID_DEVICE_TYPES, "cisco_ios"),
+        ("snmp_version", VALID_SNMP_VERSIONS, "2c"),
+    ):
+        if field not in body:
+            if creating:
+                body[field] = default
+            continue
+        value = body[field]
+        if not isinstance(value, str) or value.strip().lower() not in allowed:
+            return {"error": f"Invalid {field}. Must be one of {sorted(allowed)}."}
+        body[field] = value.strip().lower()
+    return None
 
 
 def create_api_blueprint(config: AppConfig) -> Blueprint:
@@ -107,6 +144,9 @@ def create_api_blueprint(config: AppConfig) -> Blueprint:
     @api.route("/devices", methods=["POST"])
     def api_create_device():
         body = request.get_json(silent=True) or {}
+        validation_error = _validate_device_fields(body, creating=True)
+        if validation_error:
+            return jsonify(validation_error), 400
         name = str(body.get("name", "")).strip()
         ip = str(body.get("ip", "")).strip()
 
@@ -132,18 +172,18 @@ def create_api_blueprint(config: AppConfig) -> Blueprint:
                     "name": name,
                     "ip": ip,
                     "hostname": body.get("hostname") or name,
-                    "device_type": body.get("device_type", "cisco_ios"),
+                    "device_type": body["device_type"],
                     "role": role,
                     "vendor": body.get("vendor", "Cisco"),
                     "model": body.get("model"),
                     "location": body.get("location"),
                     "poll_mode": poll_mode,
-                    "ssh_port": int(body.get("ssh_port", 22)),
+                    "ssh_port": body["ssh_port"],
                     "ssh_username": body.get("ssh_username"),
                     "ssh_password_env": body.get("ssh_password_env"),
                     "snmp_enabled": bool(body.get("snmp_enabled", False)),
-                    "snmp_version": body.get("snmp_version", "2c"),
-                    "snmp_port": int(body.get("snmp_port", 161)),
+                    "snmp_version": body["snmp_version"],
+                    "snmp_port": body["snmp_port"],
                     "snmp_community_env": body.get("snmp_community_env"),
                     "enabled": bool(body.get("enabled", True)),
                 },
@@ -189,6 +229,9 @@ def create_api_blueprint(config: AppConfig) -> Blueprint:
     @api.route("/devices/<device_name>", methods=["PATCH"])
     def api_update_device(device_name: str):
         body = request.get_json(silent=True) or {}
+        validation_error = _validate_device_fields(body)
+        if validation_error:
+            return jsonify(validation_error), 400
         if "ip" in body:
             try:
                 body["ip"] = validate_target_host(str(body["ip"]))

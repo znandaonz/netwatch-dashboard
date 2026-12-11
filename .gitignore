@@ -10,3 +10,6 @@ coverage/
 __pycache__/
 venv/
 .venv/
+
+.pytest-tmp/
+.pytest_cache/
