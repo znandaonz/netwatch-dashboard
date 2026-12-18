@@ -1,0 +1,6 @@
+{
+  "name": "NetPulse Monitor",
+  "description": "Cisco IOS network monitoring dashboard with background SSH polling, SQLite history, and real-time CPU charts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
