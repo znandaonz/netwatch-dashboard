@@ -47,6 +47,7 @@ export interface DevicePoll {
   device_type?: string;
   poll_mode?: string;
   enabled?: boolean;
+  archived?: boolean;
   timestamp: string | null;
   reachable: boolean | null;
   execution_status?: 'completed' | 'partial' | 'failed';
@@ -233,10 +234,18 @@ export interface DeviceDetailResponse {
     model: string | null;
     os_version: string | null;
     location: string | null;
+    description: string | null;
     poll_mode: string;
     ssh_port: number;
+    ssh_enabled: boolean;
+    ssh_username: string | null;
+    ssh_password_env: string | null;
     snmp_enabled: boolean;
+    snmp_port: number;
+    snmp_version: string;
+    snmp_community_env: string | null;
     enabled: boolean;
+    archived: boolean;
   };
   latest_poll: DevicePoll | null;
   interfaces: DeviceInterface[];

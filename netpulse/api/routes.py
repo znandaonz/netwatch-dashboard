@@ -7,18 +7,19 @@ interface analytics, CDP/LLDP topology, alerts, events, and fleet health.
 """
 
 import sqlite3
+import logging
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from flask import Blueprint, jsonify, request
 
-from netpulse.collectors.base import validate_target_host
+from netpulse.collectors.base import resolve_allowed_addresses, validate_target_host
 from netpulse.config import AppConfig
 from netpulse.db.repositories import (
     acknowledge_alert,
     create_device,
     create_manual_topology_link,
-    delete_device,
     delete_topology_link,
     get_alerts,
     get_device,
@@ -28,8 +29,10 @@ from netpulse.db.repositories import (
     get_fleet_history,
     get_interface_history,
     get_topology_links,
+    list_devices,
     record_event,
     resolve_alert,
+    set_device_archived,
     update_device,
 )
 from netpulse.services.poller_service import (
@@ -47,6 +50,7 @@ VALID_POLL_MODES = {"auto", "live", "simulated"}
 VALID_DEVICE_TYPES = {"cisco_ios", "linux"}
 VALID_SNMP_VERSIONS = {"2c"}
 VALID_LINK_STATUSES = {"up", "down"}
+logger = logging.getLogger(__name__)
 
 
 def _validate_device_fields(body: Dict[str, Any], *, creating: bool = False) -> Optional[Dict[str, Any]]:
@@ -81,11 +85,62 @@ def _validate_device_fields(body: Dict[str, Any], *, creating: bool = False) -> 
         if not isinstance(value, str) or value.strip().lower() not in allowed:
             return {"error": f"Invalid {field}. Must be one of {sorted(allowed)}."}
         body[field] = value.strip().lower()
+
+    for field in ("snmp_enabled", "ssh_enabled", "enabled"):
+        if field in body and not isinstance(body[field], bool):
+            return {"error": f"'{field}' must be true or false."}
+
+    string_limits = {
+        "hostname": 253,
+        "vendor": 80,
+        "model": 120,
+        "os_version": 120,
+        "location": 160,
+        "description": 500,
+        "ssh_username": 128,
+        "ssh_password_env": 128,
+        "snmp_community_env": 128,
+    }
+    for field, maximum in string_limits.items():
+        if field not in body or body[field] is None:
+            continue
+        value = body[field]
+        if not isinstance(value, str) or len(value.strip()) > maximum:
+            return {"error": f"'{field}' must be text no longer than {maximum} characters."}
+        body[field] = value.strip() or None
+    for field in ("ssh_password_env", "snmp_community_env"):
+        value = body.get(field)
+        if value and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
+            return {"error": f"'{field}' must be a valid environment variable name."}
     return None
+
+
+def _validated_target_addresses(config: AppConfig, host: str, exclude_name: Optional[str] = None) -> List[str]:
+    addresses = set(resolve_allowed_addresses(host, list(config.device_allowed_cidrs)))
+    for device in get_all_inventory_devices(config):
+        if exclude_name and device["name"].casefold() == exclude_name.casefold():
+            continue
+        try:
+            existing = set(resolve_allowed_addresses(device["ip"], list(config.device_allowed_cidrs)))
+        except ValueError:
+            continue
+        if addresses & existing:
+            raise ValueError(f"A device with target '{host}' already exists.")
+    return sorted(addresses)
+
+
+def get_all_inventory_devices(config: AppConfig) -> List[Dict[str, Any]]:
+    """Read active inventory for duplicate target checks."""
+    return list_devices(config.db_path, include_archived=False)
 
 
 def create_api_blueprint(config: AppConfig) -> Blueprint:
     api = Blueprint("netpulse_api", __name__, url_prefix="/api")
+
+    @api.errorhandler(sqlite3.Error)
+    def database_error(exc: sqlite3.Error):
+        logger.exception("Device management database operation failed", exc_info=exc)
+        return jsonify({"error": "Database operation failed. Please retry."}), 500
 
     def freshness(items: List[Dict[str, Any]], timestamp_key: str, interval: Optional[int] = None) -> List[Dict[str, Any]]:
         now = datetime.now(timezone.utc)
@@ -143,23 +198,36 @@ def create_api_blueprint(config: AppConfig) -> Blueprint:
     @api.route("/devices", methods=["GET"])
     def api_list_devices():
         """List all configured devices along with latest telemetry snapshot."""
-        return jsonify(get_fleet_latest(config.db_path, config.poll_interval_seconds))
+        include_archived = request.args.get("include_archived", "false").lower() == "true"
+        return jsonify(
+            get_fleet_latest(
+                config.db_path,
+                config.poll_interval_seconds,
+                include_archived=include_archived,
+            )
+        )
 
     @api.route("/devices", methods=["POST"])
     def api_create_device():
         body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            return jsonify({"error": "Request body must be a JSON object."}), 400
         validation_error = _validate_device_fields(body, creating=True)
         if validation_error:
             return jsonify(validation_error), 400
-        name = str(body.get("name", "")).strip()
-        ip = str(body.get("ip", "")).strip()
+        if not isinstance(body.get("name"), str) or not isinstance(body.get("ip"), str):
+            return jsonify({"error": "Device name and IP address are required text fields."}), 400
+        name = body["name"].strip()
+        ip = body["ip"].strip()
 
         if not name or len(name) > 64:
             return jsonify({"error": "Device 'name' is required (1-64 chars)."}), 400
         try:
-            ip = validate_target_host(ip)
+            validate_target_host(ip)
+            _validated_target_addresses(config, ip, exclude_name=name)
         except ValueError as exc:
-            return jsonify({"error": str(exc)}), 400
+            status = 409 if "already exists" in str(exc).lower() else 400
+            return jsonify({"error": str(exc)}), status
 
         role = str(body.get("role", "router")).lower()
         if role not in VALID_ROLES:
@@ -185,24 +253,18 @@ def create_api_blueprint(config: AppConfig) -> Blueprint:
                     "ssh_port": body["ssh_port"],
                     "ssh_username": body.get("ssh_username"),
                     "ssh_password_env": body.get("ssh_password_env"),
+                    "ssh_enabled": body.get("ssh_enabled", True),
                     "snmp_enabled": bool(body.get("snmp_enabled", False)),
                     "snmp_version": body["snmp_version"],
                     "snmp_port": body["snmp_port"],
                     "snmp_community_env": body.get("snmp_community_env"),
                     "enabled": bool(body.get("enabled", True)),
+                    "description": body.get("description"),
                 },
             )
-        except sqlite3.IntegrityError:
-            return jsonify({"error": f"Device '{name}' already exists."}), 409
+        except sqlite3.IntegrityError as exc:
+            return jsonify({"error": str(exc) or f"Device '{name}' already exists."}), 409
 
-        record_event(
-            config.db_path,
-            device_name=name,
-            severity="info",
-            event_type="device_added",
-            message=f"Added device {name} ({ip}) [role={role}, mode={poll_mode}]",
-            data_source="system",
-        )
         return jsonify(created), 201
 
     @api.route("/devices/<device_name>", methods=["GET"])
@@ -211,7 +273,11 @@ def create_api_blueprint(config: AppConfig) -> Blueprint:
         if device is None:
             return jsonify({"error": f"Unknown device: {device_name}"}), 404
 
-        fleet_device = next((d for d in get_fleet_latest(config.db_path, config.poll_interval_seconds) if d["device_name"] == device_name), None)
+        fleet_device = next((
+            d for d in get_fleet_latest(
+                config.db_path, config.poll_interval_seconds, include_archived=True
+            ) if d["device_name"] == device_name
+        ), None)
         latest = fleet_device
         interfaces = freshness(get_device_interfaces(config.db_path, device_name), "updated_at")
         alerts = get_alerts(config.db_path, status="all", device_name=device_name, limit=25)
@@ -233,38 +299,61 @@ def create_api_blueprint(config: AppConfig) -> Blueprint:
     @api.route("/devices/<device_name>", methods=["PATCH"])
     def api_update_device(device_name: str):
         body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            return jsonify({"error": "Request body must be a JSON object."}), 400
+        if "archived" in body:
+            if set(body) != {"archived"} or not isinstance(body["archived"], bool):
+                return jsonify({"error": "Archive state must be updated on its own and be true or false."}), 400
+            try:
+                if body["archived"] is False:
+                    current = get_device(config.db_path, device_name)
+                    if current is None:
+                        return jsonify({"error": f"Unknown device: {device_name}"}), 404
+                    _validated_target_addresses(config, current["ip"], exclude_name=device_name)
+                updated = set_device_archived(config.db_path, device_name, body["archived"])
+            except sqlite3.IntegrityError as exc:
+                return jsonify({"error": str(exc)}), 409
+            except ValueError as exc:
+                status = 409 if "already exists" in str(exc).lower() else 400
+                return jsonify({"error": str(exc)}), status
+            if updated is None:
+                return jsonify({"error": f"Unknown device: {device_name}"}), 404
+            return jsonify(updated)
         validation_error = _validate_device_fields(body)
         if validation_error:
             return jsonify(validation_error), 400
         if "ip" in body:
+            if not isinstance(body["ip"], str):
+                return jsonify({"error": "'ip' must be an IP address or hostname."}), 400
             try:
-                body["ip"] = validate_target_host(str(body["ip"]))
+                body["ip"] = validate_target_host(body["ip"])
+                _validated_target_addresses(config, body["ip"], exclude_name=device_name)
             except ValueError as exc:
-                return jsonify({"error": str(exc)}), 400
-        if "role" in body and str(body["role"]).lower() not in VALID_ROLES:
-            return jsonify({"error": f"Invalid role. Must be one of {sorted(VALID_ROLES)}"}), 400
-        if "poll_mode" in body and str(body["poll_mode"]).lower() not in VALID_POLL_MODES:
-            return jsonify({"error": f"Invalid poll_mode. Must be one of {sorted(VALID_POLL_MODES)}"}), 400
+                status = 409 if "already exists" in str(exc).lower() else 400
+                return jsonify({"error": str(exc)}), status
+        if "role" in body:
+            if not isinstance(body["role"], str) or body["role"].strip().lower() not in VALID_ROLES:
+                return jsonify({"error": f"Invalid role. Must be one of {sorted(VALID_ROLES)}"}), 400
+            body["role"] = body["role"].strip().lower()
+        if "poll_mode" in body:
+            if not isinstance(body["poll_mode"], str) or body["poll_mode"].strip().lower() not in VALID_POLL_MODES:
+                return jsonify({"error": f"Invalid poll_mode. Must be one of {sorted(VALID_POLL_MODES)}"}), 400
+            body["poll_mode"] = body["poll_mode"].strip().lower()
 
-        updated = update_device(config.db_path, device_name, body)
+        try:
+            updated = update_device(config.db_path, device_name, body)
+        except sqlite3.IntegrityError as exc:
+            return jsonify({"error": str(exc)}), 409
         if updated is None:
             return jsonify({"error": f"Unknown device: {device_name}"}), 404
         return jsonify(updated)
 
     @api.route("/devices/<device_name>", methods=["DELETE"])
     def api_delete_device(device_name: str):
-        deleted = delete_device(config.db_path, device_name)
-        if not deleted:
+        archived = set_device_archived(config.db_path, device_name, True)
+        if archived is None:
             return jsonify({"error": f"Unknown device: {device_name}"}), 404
-        record_event(
-            config.db_path,
-            device_name=device_name,
-            severity="info",
-            event_type="device_removed",
-            message=f"Removed device {device_name} from inventory",
-            data_source="system",
-        )
-        return jsonify({"status": "deleted", "device_name": device_name})
+        return jsonify({"status": "deleted", "device_name": device_name, "archived": True})
 
     @api.route("/devices/<device_name>/poll", methods=["POST"])
     def api_poll_single_device(device_name: str):
@@ -278,7 +367,10 @@ def create_api_blueprint(config: AppConfig) -> Blueprint:
     @api.route("/devices/<device_name>/diagnostics", methods=["POST"])
     def api_device_diagnostics(device_name: str):
         """Run live multi-layer connectivity diagnostics (ICMP, TCP, SSH, SNMP)."""
-        result = run_device_diagnostics(device_name, config)
+        try:
+            result = run_device_diagnostics(device_name, config)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
         if result is None:
             return jsonify({"error": f"Unknown device: {device_name}"}), 404
         return jsonify(result)

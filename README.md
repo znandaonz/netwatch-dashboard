@@ -20,6 +20,7 @@ NetWatch provides centralized visibility into network devices, telemetry, interf
 ## Features
 
 - Network device inventory management
+- Add, edit, archive, and restore devices from the Device Inventory page
 - Device reachability and polling status
 - CPU, memory, latency, and packet-loss monitoring
 - Interface and network topology monitoring
@@ -34,6 +35,18 @@ NetWatch provides centralized visibility into network devices, telemetry, interf
 - **Backend:** Flask API handles device monitoring, polling, and application logic.
 - **Database:** SQLite stores device inventory, polling history, interfaces, topology, and alerts.
 - **Collectors:** Network data collection through ICMP, SSH, and SNMP where configured.
+
+Device management is restricted to the CIDRs in `DEVICE_ALLOWED_CIDRS`. The
+sample configuration allows `10.10.0.0/16` and `192.168.50.0/24`; update that
+setting to networks you are authorized to monitor. Hostnames are resolved and
+all returned addresses must be in the allowlist. Flask is limited to
+`127.0.0.1`; the API has no login system and is intended for local development.
+SSH passwords and SNMP communities stay in server environment variables. The
+UI accepts environment variable names, never secret values.
+
+Archiving removes a device from active polling and the live inventory while
+preserving its telemetry, alerts, interface samples, and topology links.
+Archived devices can be restored from the Device Inventory page.
 
 ## Project Structure
 

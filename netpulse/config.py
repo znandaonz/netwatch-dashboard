@@ -6,8 +6,11 @@ in Docker containers, or under systemd/Gunicorn with environment variables.
 """
 
 from dataclasses import dataclass
+import ipaddress
 import os
 from pathlib import Path
+from typing import Tuple
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
@@ -54,9 +57,11 @@ class AppConfig:
     host: str
     port: int
     flask_debug: bool
+    cors_allowed_origins: Tuple[str, ...]
 
     # Inventory & polling
     devices_file: str
+    device_allowed_cidrs: Tuple[str, ...]
     poll_interval_seconds: int
     poll_max_workers: int
     poll_retention_days: int
@@ -91,14 +96,48 @@ def load_config() -> AppConfig:
     """Build an AppConfig snapshot from the current process environment."""
     db_path = os.environ.get("NETPULSE_DB_PATH", str(BASE_DIR / "network_monitor.db"))
     database_url = os.environ.get("DATABASE_URL", f"sqlite:///{db_path}")
+    host = os.environ.get("FLASK_HOST", "127.0.0.1").strip()
+    if host != "127.0.0.1":
+        raise ValueError("NetPulse local development must bind Flask to 127.0.0.1.")
+    allowlist_raw = os.environ.get(
+        "DEVICE_ALLOWED_CIDRS", "10.10.0.0/16,192.168.50.0/24"
+    )
+    allowed_cidrs = tuple(item.strip() for item in allowlist_raw.split(",") if item.strip())
+    try:
+        for cidr in allowed_cidrs:
+            ipaddress.ip_network(cidr, strict=False)
+    except ValueError as exc:
+        raise ValueError("DEVICE_ALLOWED_CIDRS contains an invalid CIDR network.") from exc
+    cors_raw = os.environ.get(
+        "CORS_ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
+    )
+    cors_origins = tuple(item.strip() for item in cors_raw.split(",") if item.strip())
+    for origin in cors_origins:
+        parsed_origin = urlsplit(origin)
+        try:
+            parsed_origin.port
+        except ValueError as exc:
+            raise ValueError("CORS_ALLOWED_ORIGINS contains an invalid local origin.") from exc
+        if (
+            parsed_origin.scheme not in {"http", "https"}
+            or parsed_origin.hostname not in {"localhost", "127.0.0.1", "::1"}
+            or parsed_origin.username is not None
+            or parsed_origin.password is not None
+            or parsed_origin.path not in {"", "/"}
+            or parsed_origin.query
+            or parsed_origin.fragment
+        ):
+            raise ValueError("CORS_ALLOWED_ORIGINS may contain only local frontend origins.")
 
     return AppConfig(
         database_url=database_url,
         db_path=db_path,
-        host=os.environ.get("FLASK_HOST", "127.0.0.1"),
+        host=host,
         port=_env_int("FLASK_PORT", 5000),
         flask_debug=_env_bool("FLASK_DEBUG", False),
+        cors_allowed_origins=cors_origins,
         devices_file=os.environ.get("DEVICES_FILE", str(BASE_DIR / "devices.json")),
+        device_allowed_cidrs=allowed_cidrs,
         poll_interval_seconds=max(10, _env_int("POLL_INTERVAL_SECONDS", 60)),
         poll_max_workers=max(1, _env_int("POLL_MAX_WORKERS", 8)),
         poll_retention_days=max(1, _env_int("POLL_RETENTION_DAYS", 30)),

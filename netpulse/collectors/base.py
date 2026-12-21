@@ -5,6 +5,7 @@ Normalized telemetry dataclasses and host validation shared across all collector
 from dataclasses import dataclass, field
 import ipaddress
 import re
+import socket
 from typing import Any, Dict, List, Optional
 
 _HOSTNAME_RE = re.compile(
@@ -27,6 +28,45 @@ def validate_target_host(host: str) -> str:
         if _HOSTNAME_RE.match(cleaned):
             return cleaned
     raise ValueError(f"Invalid IP address or hostname: {host!r}")
+
+
+def resolve_allowed_addresses(host: str, allowed_cidrs: List[str]) -> List[str]:
+    """Resolve a configured target and return all allowed literal addresses.
+
+    Every DNS answer must fall inside the configured allowlist. Collectors can
+    then use the returned address directly, avoiding a second DNS lookup after
+    the authorization check.
+    """
+    cleaned = validate_target_host(host)
+    if not allowed_cidrs:
+        raise ValueError("No device target networks are configured; set DEVICE_ALLOWED_CIDRS.")
+
+    try:
+        addresses = [ipaddress.ip_address(cleaned)]
+    except ValueError:
+        try:
+            records = socket.getaddrinfo(cleaned, None, type=socket.SOCK_STREAM)
+        except socket.gaierror as exc:
+            raise ValueError(f"Could not resolve device hostname '{cleaned}'.") from exc
+        addresses = list({ipaddress.ip_address(record[4][0]) for record in records})
+
+    try:
+        networks = [ipaddress.ip_network(item, strict=False) for item in allowed_cidrs]
+    except ValueError as exc:
+        raise ValueError("DEVICE_ALLOWED_CIDRS contains an invalid network.") from exc
+
+    if not addresses:
+        raise ValueError(f"Device target '{cleaned}' did not resolve to an IP address.")
+
+    for address in addresses:
+        if not any(address.version == network.version and address in network for network in networks):
+            raise ValueError(f"Device target '{cleaned}' resolves outside the configured network allowlist.")
+    return sorted(str(address) for address in addresses)
+
+
+def resolve_allowed_target(host: str, allowed_cidrs: List[str]) -> str:
+    """Resolve a target and return the first address after validating all answers."""
+    return resolve_allowed_addresses(host, allowed_cidrs)[0]
 
 
 @dataclass

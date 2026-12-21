@@ -194,11 +194,14 @@ export default function App() {
           {activeSection === 'devices' && (
             <DevicesPage
               devices={filteredDevices}
+              inventoryDevices={devices}
               selectedDevice={inspectedDevice}
               onSelectDevice={setInspectedDevice}
               statusFilter={statusFilter}
               onStatusFilterChange={setStatusFilter}
               isLoading={isLoading}
+              onInventoryChanged={() => refreshAll(timeRange)}
+              onDeviceArchived={(name) => setInspectedDevice((current) => current === name ? null : current)}
             />
           )}
 

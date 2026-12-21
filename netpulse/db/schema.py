@@ -85,16 +85,33 @@ def init_db(db_path: str, devices_json_path: str | None = None) -> None:
                 ssh_port INTEGER NOT NULL DEFAULT 22,
                 ssh_username TEXT,
                 ssh_password_env TEXT,
+                ssh_enabled INTEGER NOT NULL DEFAULT 1,
                 snmp_enabled INTEGER NOT NULL DEFAULT 0,
                 snmp_version TEXT NOT NULL DEFAULT '2c',
                 snmp_port INTEGER NOT NULL DEFAULT 161,
                 snmp_community_env TEXT,
                 enabled INTEGER NOT NULL DEFAULT 1,
+                description TEXT,
+                archived_at TEXT,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
             """
         )
+
+        # Add inventory management fields without rebuilding existing tables.
+        existing_device_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(devices)").fetchall()
+        }
+        for col_name, col_def in (
+            ("ssh_enabled", "INTEGER NOT NULL DEFAULT 1"),
+            ("description", "TEXT"),
+            ("archived_at", "TEXT"),
+        ):
+            if col_name not in existing_device_cols:
+                conn.execute(f"ALTER TABLE devices ADD COLUMN {col_name} {col_def}")
+                logger.info("Migrated devices table: added column %s", col_name)
 
         conn.execute(
             """

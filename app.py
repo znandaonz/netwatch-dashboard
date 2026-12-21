@@ -12,7 +12,7 @@ Run locally with:
 from pathlib import Path
 from typing import Optional
 
-from flask import Flask, jsonify, render_template, send_from_directory
+from flask import Flask, jsonify, render_template, request, send_from_directory
 
 from netpulse.api import create_api_blueprint
 from netpulse.config import AppConfig, BASE_DIR, load_config
@@ -30,6 +30,16 @@ def create_app(config: Optional[AppConfig] = None, start_jobs: bool = False) -> 
     flask_app = Flask(__name__)
     flask_app.config["NETPULSE_CONFIG"] = cfg
     flask_app.register_blueprint(create_api_blueprint(cfg))
+
+    @flask_app.after_request
+    def restrict_local_cors(response):
+        origin = request.headers.get("Origin")
+        if origin and origin in cfg.cors_allowed_origins:
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS"
+            response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+            response.headers["Vary"] = "Origin"
+        return response
 
     dist_dir = Path(BASE_DIR) / "dist"
 

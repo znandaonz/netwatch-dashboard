@@ -17,6 +17,25 @@ import type {
   TopologyResponse,
 } from '../types/noc';
 
+export interface DeviceManagementInput {
+  name?: string;
+  hostname: string;
+  ip: string;
+  role: 'router' | 'switch' | 'firewall' | 'server' | 'gateway';
+  vendor: string;
+  device_type: 'cisco_ios' | 'linux';
+  poll_mode: 'live';
+  description: string | null;
+  ssh_enabled: boolean;
+  ssh_port: number;
+  ssh_username: string | null;
+  ssh_password_env: string | null;
+  snmp_enabled: boolean;
+  snmp_version: '2c';
+  snmp_port: number;
+  snmp_community_env: string | null;
+}
+
 export const TIME_RANGE_MINUTES: Record<TimeRangeKey, number> = {
   '15m': 15,
   '1h': 60,
@@ -43,6 +62,36 @@ export const nocApi = {
   getOverview: () => requestJson<FleetOverview>('/api/overview'),
 
   getDevicesLatest: () => requestJson<DevicePoll[]>('/api/devices/latest'),
+
+  getDeviceInventory: (includeArchived = false) =>
+    requestJson<DevicePoll[]>(`/api/devices?include_archived=${includeArchived}`),
+
+  createDevice: (payload: DeviceManagementInput) =>
+    requestJson<DeviceDetailResponse['device']>('/api/devices', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload),
+    }),
+
+  updateDevice: (deviceName: string, payload: Partial<DeviceManagementInput>) =>
+    requestJson<DeviceDetailResponse['device']>(`/api/devices/${encodeURIComponent(deviceName)}`, {
+      method: 'PATCH',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload),
+    }),
+
+  archiveDevice: (deviceName: string) =>
+    requestJson<{status: string; device_name: string; archived: boolean}>(
+      `/api/devices/${encodeURIComponent(deviceName)}`,
+      {method: 'DELETE'},
+    ),
+
+  restoreDevice: (deviceName: string) =>
+    requestJson<DeviceDetailResponse['device']>(`/api/devices/${encodeURIComponent(deviceName)}`, {
+      method: 'PATCH',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({archived: false}),
+    }),
 
   getDeviceDetail: (deviceName: string) =>
     requestJson<DeviceDetailResponse>(`/api/devices/${encodeURIComponent(deviceName)}`),

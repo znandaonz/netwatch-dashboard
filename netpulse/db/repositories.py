@@ -7,6 +7,7 @@ return normalized Python dicts ready for JSON serialization.
 
 from datetime import datetime, timedelta, timezone
 import json
+import sqlite3
 from typing import Any, Dict, List, Optional
 
 from netpulse.db.connection import db_session
@@ -37,7 +38,9 @@ def _format_poll_row(row: Any) -> Dict[str, Any]:
 def _format_device_row(row: Any) -> Dict[str, Any]:
     item = dict(row)
     item["snmp_enabled"] = bool(item["snmp_enabled"])
+    item["ssh_enabled"] = bool(item.get("ssh_enabled", True))
     item["enabled"] = bool(item["enabled"])
+    item["archived"] = bool(item.get("archived_at"))
     # Never expose raw secret values in generic device DTOs; indicate configuration status only
     item["has_custom_ssh_credentials"] = bool(item.get("ssh_username") and item.get("ssh_password_env"))
     item["has_custom_snmp_community"] = bool(item.get("snmp_community_env"))
@@ -49,10 +52,17 @@ def _format_device_row(row: Any) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def list_devices(db_path: str, enabled_only: bool = False) -> List[Dict[str, Any]]:
+def list_devices(
+    db_path: str, enabled_only: bool = False, include_archived: bool = False
+) -> List[Dict[str, Any]]:
     query = "SELECT * FROM devices"
+    conditions = []
     if enabled_only:
-        query += " WHERE enabled = 1"
+        conditions.append("enabled = 1")
+    if not include_archived:
+        conditions.append("archived_at IS NULL")
+    if conditions:
+        query += " WHERE " + " AND ".join(conditions)
     query += " ORDER BY name ASC"
     with db_session(db_path) as conn:
         rows = conn.execute(query).fetchall()
@@ -70,15 +80,22 @@ def create_device(db_path: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     name = str(payload["name"]).strip()
     ip = str(payload["ip"]).strip()
     with db_session(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT 1 FROM devices WHERE lower(name) = lower(?)", (name,)).fetchone():
+            raise sqlite3.IntegrityError(f"Device name '{name}' already exists.")
+        if conn.execute(
+            "SELECT 1 FROM devices WHERE archived_at IS NULL AND lower(ip) = lower(?)", (ip,)
+        ).fetchone():
+            raise sqlite3.IntegrityError(f"A device with target '{ip}' already exists.")
         conn.execute(
             """
             INSERT INTO devices (
                 name, ip, hostname, device_type, role, vendor, model, os_version,
-                location, poll_mode, ssh_port, ssh_username, ssh_password_env,
+                location, poll_mode, ssh_port, ssh_username, ssh_password_env, ssh_enabled,
                 snmp_enabled, snmp_version, snmp_port, snmp_community_env,
-                enabled, created_at, updated_at
+                enabled, description, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 name,
@@ -94,14 +111,23 @@ def create_device(db_path: str, payload: Dict[str, Any]) -> Dict[str, Any]:
                 int(payload.get("ssh_port", 22)),
                 payload.get("ssh_username"),
                 payload.get("ssh_password_env"),
+                1 if payload.get("ssh_enabled", True) else 0,
                 1 if payload.get("snmp_enabled", False) else 0,
                 payload.get("snmp_version", "2c"),
                 int(payload.get("snmp_port", 161)),
                 payload.get("snmp_community_env"),
                 1 if payload.get("enabled", True) else 0,
+                payload.get("description"),
                 now,
                 now,
             ),
+        )
+        conn.execute(
+            """
+            INSERT INTO events (timestamp, device_name, severity, event_type, message, data_source)
+            VALUES (?, ?, 'info', 'device_added', ?, 'system')
+            """,
+            (now, name, f"Added device {name} ({ip}) [role={payload.get('role', 'router')}, mode={payload.get('poll_mode', 'auto')}]"),
         )
     created = get_device(db_path, name)
     assert created is not None
@@ -122,11 +148,13 @@ def update_device(db_path: str, name: str, updates: Dict[str, Any]) -> Optional[
         "ssh_port",
         "ssh_username",
         "ssh_password_env",
+        "ssh_enabled",
         "snmp_enabled",
         "snmp_version",
         "snmp_port",
         "snmp_community_env",
         "enabled",
+        "description",
     }
     set_clauses: List[str] = []
     params: List[Any] = []
@@ -134,7 +162,7 @@ def update_device(db_path: str, name: str, updates: Dict[str, Any]) -> Optional[
     for key, value in updates.items():
         if key not in allowed_fields:
             continue
-        if key in ("snmp_enabled", "enabled"):
+        if key in ("snmp_enabled", "ssh_enabled", "enabled"):
             value = 1 if value else 0
         elif key in ("ssh_port", "snmp_port"):
             value = int(value)
@@ -149,6 +177,16 @@ def update_device(db_path: str, name: str, updates: Dict[str, Any]) -> Optional[
     params.append(name)
 
     with db_session(db_path) as conn:
+        if "ip" in updates:
+            conn.execute("BEGIN IMMEDIATE")
+            duplicate = conn.execute(
+                "SELECT 1 FROM devices WHERE archived_at IS NULL AND lower(ip) = lower(?) AND name != ?",
+                (str(updates["ip"]).strip(), name),
+            ).fetchone()
+            if duplicate:
+                raise sqlite3.IntegrityError(
+                    f"A device with target '{updates['ip']}' already exists."
+                )
         cursor = conn.execute(
             f"UPDATE devices SET {', '.join(set_clauses)} WHERE name = ?",
             tuple(params),
@@ -162,6 +200,44 @@ def delete_device(db_path: str, name: str) -> bool:
     with db_session(db_path) as conn:
         cursor = conn.execute("DELETE FROM devices WHERE name = ?", (name,))
         return cursor.rowcount > 0
+
+
+def set_device_archived(
+    db_path: str, name: str, archived: bool
+) -> Optional[Dict[str, Any]]:
+    """Archive or restore inventory atomically while retaining related history."""
+    now = datetime.now(timezone.utc).isoformat()
+    with db_session(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT archived_at FROM devices WHERE name = ?", (name,)).fetchone()
+        if row is None:
+            return None
+        currently_archived = row["archived_at"] is not None
+        if currently_archived != archived:
+            if not archived:
+                device = conn.execute("SELECT ip FROM devices WHERE name = ?", (name,)).fetchone()
+                duplicate = conn.execute(
+                    "SELECT name FROM devices WHERE archived_at IS NULL AND lower(ip) = lower(?) AND name != ? LIMIT 1",
+                    (device["ip"], name),
+                ).fetchone()
+                if duplicate:
+                    raise sqlite3.IntegrityError(
+                        f"Cannot restore '{name}': target '{device['ip']}' is already assigned to '{duplicate['name']}'."
+                    )
+            conn.execute(
+                "UPDATE devices SET archived_at = ?, updated_at = ? WHERE name = ?",
+                (now if archived else None, now, name),
+            )
+            action = "device_archived" if archived else "device_restored"
+            verb = "Archived" if archived else "Restored"
+            conn.execute(
+                """
+                INSERT INTO events (timestamp, device_name, severity, event_type, message, data_source)
+                VALUES (?, ?, 'info', ?, ?, 'system')
+                """,
+                (now, name, action, f"{verb} device {name} in inventory"),
+            )
+    return get_device(db_path, name)
 
 
 def update_device_discovered_metadata(

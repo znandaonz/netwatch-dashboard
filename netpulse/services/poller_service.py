@@ -15,7 +15,7 @@ import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from netpulse.collectors.base import IcmpResult, TelemetryResult
+from netpulse.collectors.base import IcmpResult, TelemetryResult, resolve_allowed_target
 from netpulse.collectors.cisco_ssh import collect_cisco_ssh
 from netpulse.collectors.icmp import probe_icmp
 from netpulse.collectors.linux_ssh import collect_linux_ssh
@@ -84,6 +84,7 @@ def collect_live_device_telemetry(device: Dict[str, Any], config: AppConfig) -> 
     started = time.perf_counter()
     name = device["name"]
     ip = device["ip"]
+    poll_ip = resolve_allowed_target(ip, list(config.device_allowed_cidrs))
     timestamp = datetime.now(timezone.utc).isoformat()
 
     collectors_used = ["icmp"]
@@ -92,7 +93,7 @@ def collect_live_device_telemetry(device: Dict[str, Any], config: AppConfig) -> 
     successful_checks = 0
 
     try:
-        icmp = probe_icmp(ip, count=config.icmp_count, timeout_seconds=config.icmp_timeout_seconds)
+        icmp = probe_icmp(poll_ip, count=config.icmp_count, timeout_seconds=config.icmp_timeout_seconds)
         # A normal no-reply result is still a completed reachability measurement.
         icmp_completed = not icmp.error or icmp.error.lower().startswith("icmp unreachable")
     except Exception as exc:
@@ -113,7 +114,7 @@ def collect_live_device_telemetry(device: Dict[str, Any], config: AppConfig) -> 
         collectors_used.append("snmp")
         try:
             snmp_data = collect_snmp(
-                ip=ip,
+                ip=poll_ip,
                 community=snmp_community,
                 port=int(device.get("snmp_port") or 161),
                 timeout=config.snmp_timeout_seconds,
@@ -131,14 +132,14 @@ def collect_live_device_telemetry(device: Dict[str, Any], config: AppConfig) -> 
                 failure_categories.append(_failure_category(error=snmp_error))
 
     ssh_user, ssh_pass, ssh_secret = _resolve_ssh_credentials(device, config)
-    if ssh_user and ssh_pass:
+    if device.get("ssh_enabled", True) and ssh_user and ssh_pass:
         collectors_used.append("ssh")
         dev_type = (device.get("device_type") or "cisco_ios").lower()
         ssh_port = int(device.get("ssh_port") or 22)
         try:
             if dev_type == "linux":
                 ssh_data = collect_linux_ssh(
-                    ip=ip,
+                    ip=poll_ip,
                     username=ssh_user,
                     password=ssh_pass,
                     port=ssh_port,
@@ -146,7 +147,7 @@ def collect_live_device_telemetry(device: Dict[str, Any], config: AppConfig) -> 
                 )
             else:
                 ssh_data = collect_cisco_ssh(
-                    ip=ip,
+                    ip=poll_ip,
                     device_type=dev_type,
                     username=ssh_user,
                     password=ssh_pass,
@@ -456,7 +457,7 @@ def poll_single_device_by_name(device_name: str, config: AppConfig) -> Optional[
     global _IS_POLLING
 
     device = get_device(config.db_path, device_name)
-    if device is None:
+    if device is None or device.get("archived"):
         return None
 
     if not _POLL_LOCK.acquire(blocking=False):
@@ -468,7 +469,7 @@ def poll_single_device_by_name(device_name: str, config: AppConfig) -> Optional[
     _IS_POLLING = True
     try:
         device = get_device(config.db_path, device_name)
-        if device is None:
+        if device is None or device.get("archived"):
             return None
         result = poll_and_persist_device(device, config)
         record_event(
@@ -485,9 +486,13 @@ def poll_single_device_by_name(device_name: str, config: AppConfig) -> Optional[
         _POLL_LOCK.release()
 
 
-def get_fleet_latest(db_path: str, default_poll_interval_seconds: int = 60) -> List[Dict[str, Any]]:
+def get_fleet_latest(
+    db_path: str,
+    default_poll_interval_seconds: int = 60,
+    include_archived: bool = False,
+) -> List[Dict[str, Any]]:
     """Return latest poll merged with inventory metadata for every enabled device."""
-    devices = list_devices(db_path, enabled_only=False)
+    devices = list_devices(db_path, enabled_only=False, include_archived=include_archived)
     results: List[Dict[str, Any]] = []
     for dev in devices:
         attempt = get_latest_poll_for_device(db_path, dev["name"])
@@ -518,6 +523,7 @@ def get_fleet_latest(db_path: str, default_poll_interval_seconds: int = 60) -> L
                     "device_type": dev["device_type"],
                     "poll_mode": dev["poll_mode"],
                     "enabled": dev["enabled"],
+                    "archived": dev["archived"],
                     "timestamp": None,
                     "reachable": None,
                     "freshness_status": "unknown",
@@ -561,6 +567,7 @@ def get_fleet_latest(db_path: str, default_poll_interval_seconds: int = 60) -> L
             latest["device_type"] = dev["device_type"]
             latest["poll_mode"] = dev["poll_mode"]
             latest["enabled"] = dev["enabled"]
+            latest["archived"] = dev["archived"]
             results.append(latest)
     return results
 
@@ -662,17 +669,18 @@ def run_device_diagnostics(device_name: str, config: AppConfig) -> Optional[Dict
     Never fakes live checks; clearly reports skipped/unconfigured steps.
     """
     device = get_device(config.db_path, device_name)
-    if device is None:
+    if device is None or device.get("archived"):
         return None
 
     ip = device["ip"]
+    poll_ip = resolve_allowed_target(ip, list(config.device_allowed_cidrs))
     ssh_port = int(device.get("ssh_port") or 22)
     snmp_port = int(device.get("snmp_port") or 161)
     timestamp = datetime.now(timezone.utc).isoformat()
     checks: List[Dict[str, Any]] = []
 
     # 1. ICMP Echo
-    icmp = probe_icmp(ip, count=config.icmp_count, timeout_seconds=config.icmp_timeout_seconds)
+    icmp = probe_icmp(poll_ip, count=config.icmp_count, timeout_seconds=config.icmp_timeout_seconds)
     checks.append(
         {
             "layer": "L3 ICMP Echo",
@@ -687,7 +695,7 @@ def run_device_diagnostics(device_name: str, config: AppConfig) -> Optional[Dict
     )
 
     # 2. TCP SSH Port Handshake
-    tcp_ok, tcp_ms, tcp_err = _check_tcp_port(ip, ssh_port, timeout=2.5)
+    tcp_ok, tcp_ms, tcp_err = _check_tcp_port(poll_ip, ssh_port, timeout=2.5)
     checks.append(
         {
             "layer": f"L4 TCP/{ssh_port} (SSH)",
@@ -703,7 +711,16 @@ def run_device_diagnostics(device_name: str, config: AppConfig) -> Optional[Dict
 
     # 3. SSH Session Check
     ssh_user, ssh_pass, ssh_secret = _resolve_ssh_credentials(device, config)
-    if not (ssh_user and ssh_pass):
+    if not device.get("ssh_enabled", True):
+        checks.append(
+            {
+                "layer": "L7 Netmiko SSH",
+                "status": "warn",
+                "latency_ms": None,
+                "detail": "SSH polling is disabled for this device.",
+            }
+        )
+    elif not (ssh_user and ssh_pass):
         checks.append(
             {
                 "layer": "L7 Netmiko SSH",
@@ -725,10 +742,10 @@ def run_device_diagnostics(device_name: str, config: AppConfig) -> Optional[Dict
         t0 = time.perf_counter()
         dev_type = (device.get("device_type") or "cisco_ios").lower()
         ssh_res = (
-            collect_linux_ssh(ip=ip, username=ssh_user, password=ssh_pass, port=ssh_port, timeout=config.ssh_timeout_seconds)
+            collect_linux_ssh(ip=poll_ip, username=ssh_user, password=ssh_pass, port=ssh_port, timeout=config.ssh_timeout_seconds)
             if dev_type == "linux"
             else collect_cisco_ssh(
-                ip=ip,
+                ip=poll_ip,
                 device_type=dev_type,
                 username=ssh_user,
                 password=ssh_pass,
@@ -773,7 +790,7 @@ def run_device_diagnostics(device_name: str, config: AppConfig) -> Optional[Dict
         )
     else:
         t0 = time.perf_counter()
-        snmp_res = collect_snmp(ip=ip, community=snmp_comm, port=snmp_port, timeout=config.snmp_timeout_seconds)
+        snmp_res = collect_snmp(ip=poll_ip, community=snmp_comm, port=snmp_port, timeout=config.snmp_timeout_seconds)
         snmp_ms = round((time.perf_counter() - t0) * 1000.0, 1)
         checks.append(
             {

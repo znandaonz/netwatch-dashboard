@@ -8,13 +8,19 @@ import time
 import pytest
 
 from app import create_app
+from netpulse.api import routes as api_routes
 from netpulse.collectors.base import IcmpResult, TelemetryResult
 from netpulse.config import load_config
 from netpulse.db.repositories import save_poll, upsert_device_interfaces, upsert_topology_links
 from netpulse.services import poller_service
 
 
-def _make_test_client(tmp_path, monkeypatch, simulate: bool = True):
+def _make_test_client(
+    tmp_path,
+    monkeypatch,
+    simulate: bool = True,
+    allowed_cidrs: str = "10.0.0.0/8,192.168.0.0/16,127.0.0.0/8,::1/128",
+):
     db_file = tmp_path / "test_api.db"
     devices_file = tmp_path / "devices.json"
     devices_file.write_text(
@@ -30,6 +36,10 @@ def _make_test_client(tmp_path, monkeypatch, simulate: bool = True):
     monkeypatch.setenv("NETPULSE_DB_PATH", str(db_file))
     monkeypatch.setenv("DEVICES_FILE", str(devices_file))
     monkeypatch.setenv("SIMULATE_POLLING", "true" if simulate else "false")
+    monkeypatch.setenv(
+        "DEVICE_ALLOWED_CIDRS",
+        allowed_cidrs,
+    )
     monkeypatch.setenv("CISCO_SSH_USERNAME", "")
     monkeypatch.setenv("CISCO_SSH_PASSWORD", "")
 
@@ -49,6 +59,7 @@ def test_fresh_install_bootstraps_json_once_and_keeps_database_inventory_authori
     monkeypatch.setenv("NETPULSE_DB_PATH", str(db_file))
     monkeypatch.setenv("DEVICES_FILE", str(devices_file))
     monkeypatch.setenv("SIMULATE_POLLING", "true")
+    monkeypatch.setenv("DEVICE_ALLOWED_CIDRS", "10.0.0.0/8,192.168.0.0/16")
 
     first_app = create_app(load_config(), start_jobs=False)
     with first_app.test_client() as client:
@@ -149,6 +160,7 @@ def test_existing_database_migration_preserves_inventory_and_skips_json_seed(
     monkeypatch.setenv("NETPULSE_DB_PATH", str(db_file))
     monkeypatch.setenv("DEVICES_FILE", str(devices_file))
     monkeypatch.setenv("SIMULATE_POLLING", "true")
+    monkeypatch.setenv("DEVICE_ALLOWED_CIDRS", "10.0.0.0/8,192.168.0.0/16")
 
     migrated_app = create_app(load_config(), start_jobs=False)
     with migrated_app.test_client() as client:
@@ -160,12 +172,14 @@ def test_existing_database_migration_preserves_inventory_and_skips_json_seed(
         assert detail["location"] == "Rack-B"
         assert detail["poll_mode"] == "live"
         assert detail["ssh_port"] == 2222
+        assert detail["ssh_enabled"] is True
         assert detail["ssh_username"] == "monitor"
         assert detail["ssh_password_env"] == "ROUTER_PASSWORD"
         assert detail["snmp_enabled"] is True
         assert detail["snmp_version"] == "2c"
         assert detail["snmp_port"] == 1161
         assert detail["snmp_community_env"] == "ROUTER_SNMP"
+        assert detail["description"] is None
 
         assert [d["device_name"] for d in client.get("/api/devices").get_json()] == [
             "Configured-Router"
@@ -272,10 +286,38 @@ def test_device_crud_and_live_probe_labeling(tmp_path, monkeypatch):
     patched = client.patch("/api/devices/Lab-Linux-01", json={"location": "Rack-B"})
     assert patched.status_code == 200
     assert patched.get_json()["location"] == "Rack-B"
+    edited = client.patch(
+        "/api/devices/Lab-Linux-01",
+        json={
+            "hostname": "lab-linux-renamed",
+            "description": "Build server in rack B",
+            "ssh_enabled": False,
+            "snmp_enabled": True,
+            "snmp_community_env": "LAB_SNMP_COMMUNITY",
+        },
+    )
+    assert edited.status_code == 200
+    assert edited.get_json()["hostname"] == "lab-linux-renamed"
+    assert edited.get_json()["description"] == "Build server in rack B"
+    assert edited.get_json()["ssh_enabled"] is False
+    assert edited.get_json()["snmp_enabled"] is True
+    assert "CISCO_SSH_PASSWORD" not in str(edited.get_json())
 
     deleted = client.delete("/api/devices/Lab-Linux-01")
     assert deleted.status_code == 200
-    assert client.get("/api/history/Lab-Linux-01").status_code == 404
+    assert deleted.get_json()["archived"] is True
+    assert client.get("/api/history/Lab-Linux-01").status_code == 200
+    assert all(
+        device["device_name"] != "Lab-Linux-01"
+        for device in client.get("/api/devices/latest").get_json()
+    )
+    archived = client.get("/api/devices?include_archived=true").get_json()
+    assert next(device for device in archived if device["device_name"] == "Lab-Linux-01")["archived"] is True
+
+    restored = client.patch("/api/devices/Lab-Linux-01", json={"archived": False})
+    assert restored.status_code == 200
+    assert restored.get_json()["archived"] is False
+    assert len(client.get("/api/history/Lab-Linux-01").get_json()) == 1
 
 
 @pytest.mark.parametrize(
@@ -302,6 +344,188 @@ def test_create_device_validates_collector_fields(tmp_path, monkeypatch, payload
         assert device["snmp_version"] == "2c"
     else:
         assert "error" in response.get_json()
+
+
+def test_device_allowlist_resolves_hostnames_and_rejects_duplicate_targets(tmp_path, monkeypatch):
+    client = _make_test_client(
+        tmp_path,
+        monkeypatch,
+        allowed_cidrs="10.10.0.0/16,192.168.50.0/24",
+    )
+    outside = client.post(
+        "/api/devices", json={"name": "Outside-Device", "ip": "172.16.1.10"}
+    )
+    assert outside.status_code == 400
+    assert "allowlist" in outside.get_json()["error"].lower()
+
+    duplicate_ip = client.post(
+        "/api/devices", json={"name": "Duplicate-IP", "ip": "10.10.1.1"}
+    )
+    assert duplicate_ip.status_code == 409
+
+    monkeypatch.setattr(
+        "netpulse.collectors.base.socket.getaddrinfo",
+        lambda host, port, type=None: [
+            (2, 1, 6, "", ("10.10.5.10", 0)),
+            (2, 1, 6, "", ("172.16.5.10", 0)),
+        ],
+    )
+    unsafe_hostname = client.post(
+        "/api/devices", json={"name": "Unsafe-Name", "ip": "router.lab"}
+    )
+    assert unsafe_hostname.status_code == 400
+    assert "allowlist" in unsafe_hostname.get_json()["error"].lower()
+
+    monkeypatch.setattr(
+        "netpulse.collectors.base.socket.getaddrinfo",
+        lambda host, port, type=None: [(2, 1, 6, "", ("10.10.4.2", 0))],
+    )
+    allowed_hostname = client.post(
+        "/api/devices", json={"name": "Allowed-Hostname", "ip": "switch.lab"}
+    )
+    assert allowed_hostname.status_code == 201
+    duplicate_hostname = client.post(
+        "/api/devices", json={"name": "Hostname-Alias", "ip": "another.lab"}
+    )
+    assert duplicate_hostname.status_code == 409
+
+
+def test_poll_rechecks_hostname_resolution_before_network_io(tmp_path, monkeypatch):
+    client = _make_test_client(
+        tmp_path,
+        monkeypatch,
+        simulate=False,
+        allowed_cidrs="10.10.0.0/16",
+    )
+    monkeypatch.setattr(
+        "netpulse.collectors.base.socket.getaddrinfo",
+        lambda host, port, type=None: [(2, 1, 6, "", ("10.10.4.3", 0))],
+    )
+    created = client.post(
+        "/api/devices", json={"name": "DNS-Device", "ip": "dns-device.lab"}
+    )
+    assert created.status_code == 201
+
+    monkeypatch.setattr(
+        "netpulse.collectors.base.socket.getaddrinfo",
+        lambda host, port, type=None: [(2, 1, 6, "", ("172.16.4.3", 0))],
+    )
+    probe_calls = []
+    monkeypatch.setattr(
+        poller_service,
+        "probe_icmp",
+        lambda *args, **kwargs: probe_calls.append(args),
+    )
+    result = client.post("/api/devices/DNS-Device/poll").get_json()
+    assert result["execution_status"] == "failed"
+    assert result["reachable"] is None
+    assert probe_calls == []
+
+
+def test_cors_is_limited_to_local_frontend_origin(tmp_path, monkeypatch):
+    client = _make_test_client(tmp_path, monkeypatch)
+    allowed = client.get("/api/health", headers={"Origin": "http://localhost:3000"})
+    assert allowed.headers["Access-Control-Allow-Origin"] == "http://localhost:3000"
+
+    denied = client.get("/api/health", headers={"Origin": "https://example.invalid"})
+    assert "Access-Control-Allow-Origin" not in denied.headers
+
+    monkeypatch.setenv("CORS_ALLOWED_ORIGINS", "https://example.invalid")
+    with pytest.raises(ValueError, match="local frontend origins"):
+        load_config()
+
+
+def test_invalid_device_cidr_configuration_fails_closed(monkeypatch):
+    monkeypatch.setenv("DEVICE_ALLOWED_CIDRS", "10.10.0.0/16,not-a-network")
+    with pytest.raises(ValueError, match="invalid CIDR"):
+        load_config()
+
+
+def test_device_create_reports_database_errors_without_returning_secrets(tmp_path, monkeypatch):
+    client = _make_test_client(tmp_path, monkeypatch)
+
+    def fail_create(*args, **kwargs):
+        raise sqlite3.OperationalError("private database detail")
+
+    monkeypatch.setattr(api_routes, "create_device", fail_create)
+    response = client.post(
+        "/api/devices",
+        json={"name": "DB-Failure", "ip": "10.10.9.9", "password": "never-return-this"},
+    )
+    assert response.status_code == 500
+    assert response.get_json() == {"error": "Database operation failed. Please retry."}
+    assert "private database detail" not in response.get_data(as_text=True)
+    assert "never-return-this" not in response.get_data(as_text=True)
+
+
+def test_archive_and_restore_preserve_telemetry_alerts_and_topology(tmp_path, monkeypatch):
+    client = _make_test_client(tmp_path, monkeypatch, simulate=True)
+    cfg = load_config()
+    db_path = cfg.db_path
+    now = "2026-12-20T00:00:00+00:00"
+    save_poll(
+        db_path,
+        device_name="Core-Router-01",
+        device_ip="10.10.1.1",
+        timestamp=now,
+        reachable=True,
+        cpu_5s=42.0,
+        data_source="live",
+    )
+    upsert_device_interfaces(
+        db_path,
+        "Core-Router-01",
+        [{"name": "Gi0/0", "oper_status": "up", "rx_bps": 100.0}],
+        now,
+        "live",
+    )
+    upsert_topology_links(
+        db_path,
+        "Core-Router-01",
+        [{
+            "source_interface": "Gi0/0",
+            "target_device": "Branch-Router-02",
+            "target_interface": "Gi0/1",
+            "protocol": "cdp",
+            "status": "up",
+        }],
+        now,
+        "live",
+    )
+    from netpulse.services.alert_engine import evaluate_alerts
+
+    evaluate_alerts(
+        db_path,
+        cfg,
+        TelemetryResult(
+            device_name="Core-Router-01",
+            device_ip="10.10.1.1",
+            timestamp=now,
+            reachable=False,
+            error="test unreachable sample",
+        ),
+    )
+
+    archived = client.delete("/api/devices/Core-Router-01")
+    assert archived.status_code == 200
+    assert client.get("/api/history/Core-Router-01").get_json()[0]["cpu_5s"] == 42.0
+    assert client.get("/api/devices/Core-Router-01/interfaces").status_code == 200
+    assert any(
+        alert["device_name"] == "Core-Router-01"
+        for alert in client.get("/api/alerts?device_name=Core-Router-01").get_json()
+    )
+    assert any(
+        link["source_device"] == "Core-Router-01"
+        for link in client.get("/api/topology").get_json()["links"]
+    )
+    assert client.post("/api/devices/Core-Router-01/poll").status_code == 404
+
+    restored = client.patch("/api/devices/Core-Router-01", json={"archived": False})
+    assert restored.status_code == 200
+    assert any(
+        device["device_name"] == "Core-Router-01"
+        for device in client.get("/api/devices/latest").get_json()
+    )
 
 
 @pytest.mark.parametrize(
@@ -362,6 +586,7 @@ def test_partial_collection_failure_is_recorded_with_safe_category(tmp_path, mon
     monkeypatch.setenv("NETPULSE_DB_PATH", str(db_file))
     monkeypatch.setenv("DEVICES_FILE", str(devices_file))
     monkeypatch.setenv("SIMULATE_POLLING", "false")
+    monkeypatch.setenv("DEVICE_ALLOWED_CIDRS", "10.10.0.0/16")
     monkeypatch.setenv("CISCO_SSH_USERNAME", "test-monitor")
     monkeypatch.setenv("CISCO_SSH_PASSWORD", "test-password")
     flask_app = create_app(load_config(), start_jobs=False)
@@ -560,6 +785,7 @@ def test_manual_and_fleet_polling_do_not_overlap(tmp_path, monkeypatch):
     monkeypatch.setenv("NETPULSE_DB_PATH", str(db_file))
     monkeypatch.setenv("DEVICES_FILE", str(devices_file))
     monkeypatch.setenv("SIMULATE_POLLING", "true")
+    monkeypatch.setenv("DEVICE_ALLOWED_CIDRS", "10.10.0.0/16,192.168.50.0/24")
 
     cfg = load_config()
     flask_app = create_app(cfg, start_jobs=False)
@@ -653,6 +879,7 @@ def test_async_poll_race_condition_and_lock_recovery(tmp_path, monkeypatch):
     monkeypatch.setenv("NETPULSE_DB_PATH", str(db_file))
     monkeypatch.setenv("DEVICES_FILE", str(devices_file))
     monkeypatch.setenv("SIMULATE_POLLING", "true")
+    monkeypatch.setenv("DEVICE_ALLOWED_CIDRS", "10.10.0.0/16,192.168.50.0/24")
 
     cfg = load_config()
     flask_app = create_app(cfg, start_jobs=False)
