@@ -17,7 +17,7 @@ export function TimeRangeSelector({value, onChange}: TimeRangeSelectorProps) {
     <div
       role="group"
       aria-label="Select chart time range"
-      className="inline-flex items-center p-0.5 rounded-lg bg-[#090d16] border border-slate-800"
+      className="inline-flex items-center gap-1 rounded-sm border border-white/20 bg-noc-surface p-1"
     >
       {OPTIONS.map((opt) => {
         const active = value === opt.key;
@@ -26,10 +26,10 @@ export function TimeRangeSelector({value, onChange}: TimeRangeSelectorProps) {
             key={opt.key}
             type="button"
             onClick={() => onChange(opt.key)}
-            className={`px-2.5 py-1 text-[11px] font-mono font-medium rounded-md transition-colors ${
+            className={`noc-tab px-3 py-2 text-xs font-bold transition-colors ${
               active
-                ? 'bg-slate-800 text-sky-300 shadow-sm'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-nvidia text-black'
+                : 'text-noc-muted hover:text-white'
             }`}
           >
             {opt.label}

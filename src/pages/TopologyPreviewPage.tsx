@@ -104,8 +104,8 @@ export function TopologyPreviewPage({
 
   return (
     <div className="space-y-6">
-      <div className="px-4 py-3 rounded-xl border border-sky-500/25 bg-sky-500/8 flex items-center gap-3 text-xs text-sky-200">
-        <Info className="w-4 h-4 text-sky-400 shrink-0" />
+      <div className="px-4 py-3 rounded-sm border border-nvidia/40 bg-nvidia/5 flex items-center gap-3 text-xs text-white">
+        <Info className="w-4 h-4 text-nvidia shrink-0" />
         <span>
           Displaying CDP/LLDP neighbor adjacencies discovered from backend polling and
           operator-defined manual links
@@ -142,7 +142,7 @@ export function TopologyPreviewPage({
                   onChange={(event) => updateField(item.field, event.target.value)}
                   disabled={creatingLink}
                   placeholder={item.placeholder}
-                  className="w-full px-2.5 py-1.5 rounded-lg bg-[#131c2e] border border-slate-800 text-xs font-mono text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-500/60 disabled:opacity-60"
+                  className="noc-field w-full px-3 py-2 text-sm placeholder:text-noc-muted focus:outline-none disabled:opacity-60"
                 />
               </label>
             ))}
@@ -167,7 +167,7 @@ export function TopologyPreviewPage({
             <button
               type="submit"
               disabled={creatingLink}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-xs font-semibold text-white transition-colors cursor-pointer whitespace-nowrap"
+              className="noc-button-primary inline-flex min-h-11 items-center gap-1.5 px-4 py-2 text-sm hover:bg-nvidia-pressed disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Plus className={`w-3.5 h-3.5 ${creatingLink ? 'animate-pulse' : ''}`} />
               <span>{creatingLink ? 'Adding...' : 'Add Manual Link'}</span>
@@ -195,7 +195,7 @@ export function TopologyPreviewPage({
                   key={node.id}
                   type="button"
                   onClick={() => node.managed && onSelectDevice(node.id)}
-                  className="w-full text-left p-3 rounded-lg bg-[#131c2e]/70 border border-slate-800 hover:border-slate-700 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                  className="w-full text-left p-3 rounded-sm bg-noc-elevated border border-white/20 hover:border-white/40 flex items-center justify-between gap-2 transition-colors cursor-pointer"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
@@ -250,7 +250,7 @@ export function TopologyPreviewPage({
                         <button
                           type="button"
                           onClick={() => onSelectDevice(lnk.source_device)}
-                          className="text-sky-300 font-semibold hover:underline cursor-pointer"
+                          className="text-nvidia font-bold hover:underline cursor-pointer"
                         >
                           {lnk.source_device}
                         </button>

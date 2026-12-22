@@ -40,15 +40,15 @@ export function OverviewKPIs({overview, isLoading, onOpenAlerts}: OverviewKPIsPr
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
       {/* 1. Overall Network Health Score */}
-      <div className="min-w-0 h-full p-4 rounded-xl bg-[#0f1623] border border-slate-800/90 flex items-center justify-between gap-3">
+      <div className="noc-card min-w-0 h-full p-4 pl-6 flex items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <div className="text-[11px] font-medium text-slate-400 uppercase tracking-wider truncate">
+          <div className="text-[11px] font-bold text-noc-muted uppercase tracking-wider truncate">
             Health Score
           </div>
           <div className={`mt-1.5 text-lg font-semibold ${tier.textClass}`}>
             {tier.label}
           </div>
-          <p className="mt-1 text-[11px] font-mono text-slate-500 truncate">
+          <p className="mt-1 text-xs text-noc-muted truncate">
             {overview.fresh_devices ?? 0} fresh / {overview.stale_devices ?? 0} stale
           </p>
         </div>
@@ -56,10 +56,10 @@ export function OverviewKPIs({overview, isLoading, onOpenAlerts}: OverviewKPIsPr
       </div>
 
       {/* 2. Availability + Up / Down */}
-      <div className="min-w-0 h-full p-4 rounded-xl bg-[#0f1623] border border-slate-800/90 flex flex-col justify-between gap-2">
+      <div className="noc-card min-w-0 h-full p-4 pl-6 flex flex-col justify-between gap-2">
         <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-slate-400 uppercase tracking-wider">
           <span className="truncate">Availability</span>
-          <Server className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+          <Server className="w-3.5 h-3.5 text-nvidia shrink-0" />
         </div>
         <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
           <span className="text-2xl font-bold font-mono tabular-nums text-slate-50">
@@ -88,7 +88,7 @@ export function OverviewKPIs({overview, isLoading, onOpenAlerts}: OverviewKPIsPr
       <button
         type="button"
         onClick={onOpenAlerts}
-        className="w-full min-w-0 h-full text-left p-4 rounded-xl bg-[#0f1623] border border-slate-800/90 hover:border-slate-700 transition-colors flex flex-col justify-between gap-2 cursor-pointer"
+        className="noc-card w-full min-w-0 h-full text-left p-4 pl-6 hover:border-nvidia/50 transition-colors flex flex-col justify-between gap-2 cursor-pointer"
       >
         <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-slate-400 uppercase tracking-wider">
           <span className="truncate">Active Alerts</span>
@@ -98,7 +98,7 @@ export function OverviewKPIs({overview, isLoading, onOpenAlerts}: OverviewKPIsPr
                 ? 'text-rose-400'
                 : overview.alerts.warning > 0
                   ? 'text-amber-400'
-                  : 'text-emerald-400'
+                  : 'text-nvidia'
             }`}
           />
         </div>
@@ -121,10 +121,10 @@ export function OverviewKPIs({overview, isLoading, onOpenAlerts}: OverviewKPIsPr
       </button>
 
       {/* 4. Fleet CPU & Memory */}
-      <div className="min-w-0 h-full p-4 rounded-xl bg-[#0f1623] border border-slate-800/90 flex flex-col justify-between gap-2">
+      <div className="noc-card min-w-0 h-full p-4 pl-6 flex flex-col justify-between gap-2">
         <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-slate-400 uppercase tracking-wider">
           <span className="truncate">CPU / Memory</span>
-          <Cpu className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+          <Cpu className="w-3.5 h-3.5 text-nvidia shrink-0" />
         </div>
         <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
           <div className="whitespace-nowrap">
@@ -134,7 +134,7 @@ export function OverviewKPIs({overview, isLoading, onOpenAlerts}: OverviewKPIsPr
             <span className="ml-1 text-[10px] font-mono text-slate-400">CPU</span>
           </div>
           <div className="text-right whitespace-nowrap">
-            <span className="text-sm font-semibold font-mono tabular-nums text-cyan-300">
+            <span className="text-sm font-semibold tabular-nums text-white">
               {formatPercent(overview.avg_memory_pct)}
             </span>
             <span className="ml-1 text-[10px] font-mono text-slate-400">MEM</span>
@@ -146,21 +146,21 @@ export function OverviewKPIs({overview, isLoading, onOpenAlerts}: OverviewKPIsPr
       </div>
 
       {/* 5. Aggregate Network Traffic */}
-      <div className="min-w-0 h-full p-4 rounded-xl bg-[#0f1623] border border-slate-800/90 flex flex-col justify-between gap-2">
+      <div className="noc-card min-w-0 h-full p-4 pl-6 flex flex-col justify-between gap-2">
         <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-slate-400 uppercase tracking-wider">
           <span className="truncate">Aggregate Traffic</span>
-          <ArrowDownUp className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+          <ArrowDownUp className="w-3.5 h-3.5 text-nvidia shrink-0" />
         </div>
         <div className="space-y-1 font-mono tabular-nums">
           <div className="flex items-baseline justify-between gap-2">
             <span className="text-[11px] text-slate-400">RX</span>
-            <span className="text-sm font-bold text-sky-300 truncate">
+            <span className="text-sm font-bold text-white truncate">
               {formatBps(overview.total_rx_bps)}
             </span>
           </div>
           <div className="flex items-baseline justify-between gap-2">
             <span className="text-[11px] text-slate-400">TX</span>
-            <span className="text-sm font-bold text-emerald-300 truncate">
+            <span className="text-sm font-bold text-white truncate">
               {formatBps(overview.total_tx_bps)}
             </span>
           </div>
@@ -171,10 +171,10 @@ export function OverviewKPIs({overview, isLoading, onOpenAlerts}: OverviewKPIsPr
       </div>
 
       {/* 6. Latency & Packet Loss */}
-      <div className="min-w-0 h-full p-4 rounded-xl bg-[#0f1623] border border-slate-800/90 flex flex-col justify-between gap-2">
+      <div className="noc-card min-w-0 h-full p-4 pl-6 flex flex-col justify-between gap-2">
         <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-slate-400 uppercase tracking-wider">
           <span className="truncate">Latency / Loss</span>
-          <Gauge className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          <Gauge className="w-3.5 h-3.5 text-nvidia shrink-0" />
         </div>
         <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
           <span className="text-2xl font-bold font-mono tabular-nums text-slate-50 whitespace-nowrap">
@@ -184,7 +184,7 @@ export function OverviewKPIs({overview, isLoading, onOpenAlerts}: OverviewKPIsPr
             className={`text-xs font-mono tabular-nums font-semibold whitespace-nowrap ${
               (overview.avg_packet_loss_pct ?? 0) > 5
                 ? 'text-rose-400'
-                : 'text-emerald-400'
+                : 'text-nvidia'
             }`}
           >
             {formatPercent(overview.avg_packet_loss_pct)} loss

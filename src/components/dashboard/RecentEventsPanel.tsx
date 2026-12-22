@@ -40,12 +40,12 @@ export function RecentEventsPanel({
                   ? 'bg-rose-400'
                   : ev.severity === 'warning'
                     ? 'bg-amber-400'
-                    : 'bg-sky-400';
+                    : 'bg-nvidia';
 
               return (
                 <div
                   key={ev.id}
-                  className="flex items-start gap-3 pb-3 border-b border-slate-800/60 last:border-b-0 last:pb-0"
+                  className="flex items-start gap-3 pb-3 border-b border-white/15 last:border-b-0 last:pb-0"
                 >
                   <span className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${dotColor}`} />
                   <div className="min-w-0 flex-1">
@@ -55,12 +55,12 @@ export function RecentEventsPanel({
                           <button
                             type="button"
                             onClick={() => onSelectDevice?.(ev.device_name!)}
-                            className="text-xs font-mono font-semibold text-sky-300 hover:underline cursor-pointer"
+                            className="text-xs font-bold text-nvidia hover:underline cursor-pointer"
                           >
                             {ev.device_name}
                           </button>
                         )}
-                        <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-slate-800/80 text-slate-400">
+                        <span className="text-[10px] font-bold uppercase px-1.5 py-1 rounded-sm bg-white/10 text-noc-muted">
                           {ev.event_type}
                         </span>
                         <DataSourceBadge source={ev.data_source} compact />

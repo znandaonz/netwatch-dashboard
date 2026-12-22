@@ -36,7 +36,7 @@ export function AlertsSummaryPanel({
             <button
               type="button"
               onClick={onViewAll}
-              className="text-xs font-medium text-sky-400 hover:text-sky-300 transition-colors cursor-pointer"
+              className="min-h-10 px-2 text-sm font-bold text-nvidia hover:underline transition-colors cursor-pointer"
             >
               View all
             </button>
@@ -54,7 +54,7 @@ export function AlertsSummaryPanel({
           visible.map((alert) => (
             <div
               key={alert.id}
-              className="p-3.5 rounded-lg bg-[#131c2e]/70 border border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              className="p-3.5 rounded-sm bg-noc-elevated border border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
             >
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -64,7 +64,7 @@ export function AlertsSummaryPanel({
                   <button
                     type="button"
                     onClick={() => onSelectDevice?.(alert.device_name)}
-                    className="text-xs font-mono font-semibold text-sky-300 hover:underline cursor-pointer"
+                    className="text-xs font-bold text-nvidia hover:underline cursor-pointer"
                   >
                     {alert.device_name}
                   </button>
@@ -84,16 +84,16 @@ export function AlertsSummaryPanel({
                     <button
                       type="button"
                       onClick={() => onAcknowledge(alert.id)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-700 bg-slate-800/70 hover:bg-slate-700 text-[11px] font-medium text-slate-200 transition-colors cursor-pointer"
+                      className="inline-flex min-h-10 items-center gap-1 px-3 py-2 rounded-sm border border-white/25 bg-transparent hover:bg-white/10 text-xs font-bold text-white transition-colors cursor-pointer"
                     >
-                      <Check className="w-3 h-3 text-sky-400" />
+                      <Check className="w-3 h-3 text-nvidia" />
                       Ack
                     </button>
                   )}
                   <button
                     type="button"
                     onClick={() => onResolve(alert.id)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-[11px] font-medium text-emerald-300 transition-colors cursor-pointer"
+                    className="inline-flex min-h-10 items-center gap-1 px-3 py-2 rounded-sm border border-nvidia/50 bg-nvidia/10 hover:bg-nvidia/20 text-xs font-bold text-nvidia transition-colors cursor-pointer"
                   >
                     <CheckCheck className="w-3 h-3" />
                     Resolve

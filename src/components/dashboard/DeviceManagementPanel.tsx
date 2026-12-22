@@ -71,8 +71,8 @@ function validEnvironmentKey(value: string): boolean {
 }
 
 function inputClass(hasError = false): string {
-  return `w-full rounded-lg border bg-[#090d16] px-3 py-2 text-xs text-slate-100 outline-none transition-colors placeholder:text-slate-600 focus:border-sky-500 ${
-    hasError ? 'border-rose-500/70' : 'border-slate-700'
+  return `noc-field w-full px-3 py-2 text-sm outline-none transition-colors placeholder:text-noc-muted ${
+    hasError ? '!border-rose-500' : ''
   }`;
 }
 
@@ -274,14 +274,14 @@ export function DeviceManagementPanel({devices, onChanged, onArchived}: DeviceMa
               <button
                 type="button"
                 onClick={() => setShowArchived((value) => !value)}
-                className="px-3 py-2 rounded-lg border border-slate-700 text-xs text-slate-300 hover:text-slate-100 hover:border-slate-600 transition-colors"
+                className="noc-button-outline px-3 py-2 text-xs hover:bg-white/5 transition-colors"
               >
                 {showArchived ? 'Hide archived' : 'Show archived'}
               </button>
               <button
                 type="button"
                 onClick={openAdd}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-xs font-semibold text-slate-950 transition-colors"
+                className="noc-button-primary inline-flex items-center gap-1.5 px-4 py-2 text-sm hover:bg-nvidia-pressed transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" /> Add Device
               </button>
@@ -291,24 +291,24 @@ export function DeviceManagementPanel({devices, onChanged, onArchived}: DeviceMa
         {feedback && (
           <div
             role={feedback.kind === 'warning' ? 'alert' : 'status'}
-            className={`mx-4 mt-4 rounded-lg border px-3 py-2 text-xs ${feedback.kind === 'success' ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200' : 'border-amber-500/30 bg-amber-500/10 text-amber-200'}`}
+            className={`mx-4 mt-4 rounded-sm border px-3 py-2 text-xs ${feedback.kind === 'success' ? 'border-nvidia/50 bg-nvidia/10 text-nvidia' : 'border-amber-500/50 bg-amber-950/40 text-amber-200'}`}
           >
             {feedback.message}
           </div>
         )}
         <div className="p-4">
           {loadingEdit ? (
-            <div className="h-12 rounded-lg bg-slate-800/50 animate-pulse" />
+            <div className="h-12 rounded-sm bg-white/10 animate-pulse" />
           ) : visibleRows.length === 0 ? (
             <EmptyState
               title={showArchived && loadingArchived ? 'Loading inventory…' : 'No devices in inventory'}
               description={showArchived && loadingArchived ? 'Loading archived device records.' : 'Add a device to begin monitoring your network.'}
-              action={<button type="button" onClick={openAdd} className="text-xs font-semibold text-sky-300 hover:text-sky-200">Add your first device</button>}
+              action={<button type="button" onClick={openAdd} className="text-sm font-bold text-nvidia hover:underline">Add your first device</button>}
             />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[620px] text-left text-xs">
-                <thead className="border-b border-slate-800 text-[10px] font-mono uppercase tracking-wide text-slate-500">
+                <thead className="border-b border-white/20 text-[11px] uppercase tracking-wide text-noc-muted">
                   <tr>
                     <th className="py-2.5 pr-4 font-medium">Device</th>
                     <th className="py-2.5 pr-4 font-medium">Role / Vendor</th>
@@ -318,7 +318,7 @@ export function DeviceManagementPanel({devices, onChanged, onArchived}: DeviceMa
                 </thead>
                 <tbody className="divide-y divide-slate-800/70">
                   {visibleRows.map((device) => (
-                    <tr key={`${device.device_name}-${device.archived ? 'archived' : 'active'}`} className="hover:bg-slate-800/20">
+                    <tr key={`${device.device_name}-${device.archived ? 'archived' : 'active'}`} className="border-b border-white/10 hover:bg-white/5">
                       <td className="py-3 pr-4">
                         <div className="font-semibold text-slate-100">{device.device_name}</div>
                         <div className="mt-0.5 font-mono text-[11px] text-slate-400">{device.device_ip}</div>
@@ -330,7 +330,7 @@ export function DeviceManagementPanel({devices, onChanged, onArchived}: DeviceMa
                       </td>
                       <td className="py-3 pr-4">
                         {device.archived ? (
-                          <span className="text-amber-300">Archived</span>
+                          <span className="text-noc-muted">Archived</span>
                         ) : (
                           <span className="text-slate-300">{device.data_source === 'simulated' ? 'Simulation' : 'Live'} · {device.freshness_status || 'unknown'}</span>
                         )}
@@ -340,7 +340,7 @@ export function DeviceManagementPanel({devices, onChanged, onArchived}: DeviceMa
                           <button
                             type="button"
                             onClick={() => void restore(device)}
-                            className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/10"
+                            className="inline-flex min-h-10 items-center gap-1.5 rounded-sm px-2.5 py-2 text-xs font-bold text-nvidia hover:bg-nvidia/10"
                           >
                             <RotateCcw className="h-3.5 w-3.5" /> Restore
                           </button>
@@ -349,14 +349,14 @@ export function DeviceManagementPanel({devices, onChanged, onArchived}: DeviceMa
                             <button
                               type="button"
                               onClick={() => void openEdit(device.device_name)}
-                              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium text-sky-300 hover:bg-sky-500/10"
+                              className="inline-flex min-h-10 items-center gap-1.5 rounded-sm px-2.5 py-2 text-xs font-bold text-nvidia hover:bg-nvidia/10"
                             >
                               <Pencil className="h-3.5 w-3.5" /> Edit
                             </button>
                             <button
                               type="button"
                               onClick={() => void archive(device)}
-                              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium text-rose-300 hover:bg-rose-500/10"
+                              className="inline-flex min-h-10 items-center gap-1.5 rounded-sm px-2.5 py-2 text-xs font-bold text-rose-300 hover:bg-rose-950/50"
                             >
                               <Archive className="h-3.5 w-3.5" /> Archive
                             </button>
@@ -384,14 +384,14 @@ export function DeviceManagementPanel({devices, onChanged, onArchived}: DeviceMa
             role="dialog"
             aria-modal="true"
             aria-labelledby="device-form-title"
-            className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-xl border border-slate-700 bg-[#0f1623] shadow-2xl"
+            className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-sm border border-white/30 bg-noc-surface"
           >
-            <header className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-slate-800 bg-[#0f1623] px-5 py-4">
+            <header className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-white/20 bg-noc-surface px-5 py-4">
               <div>
                 <h2 id="device-form-title" className="text-sm font-semibold text-slate-100">{editingName ? 'Edit device' : 'Add network device'}</h2>
                 <p className="mt-1 text-[11px] text-slate-400">Required fields are marked with <span className="text-rose-300">*</span>.</p>
               </div>
-              <button type="button" onClick={() => setDialogOpen(false)} disabled={saving} aria-label="Close dialog" className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-40">
+              <button type="button" onClick={() => setDialogOpen(false)} disabled={saving} aria-label="Close dialog" className="min-h-10 min-w-10 rounded-sm p-2 text-noc-muted hover:bg-white/10 hover:text-white disabled:opacity-40">
                 <X className="h-4 w-4" />
               </button>
             </header>
@@ -435,7 +435,7 @@ export function DeviceManagementPanel({devices, onChanged, onArchived}: DeviceMa
                 </label>
               </div>
 
-              <fieldset className="space-y-3 rounded-lg border border-slate-800 bg-[#0b101b] p-4">
+              <fieldset className="space-y-3 rounded-sm border border-white/20 bg-noc-elevated p-4">
                 <legend className="px-1 text-[11px] font-semibold text-slate-200">Monitoring protocols</legend>
                 <label className="flex items-start gap-2.5 text-xs text-slate-300">
                   <input type="checkbox" checked disabled className="mt-0.5 accent-sky-400" />
@@ -465,9 +465,9 @@ export function DeviceManagementPanel({devices, onChanged, onArchived}: DeviceMa
                 {form.vendor !== 'Cisco' && form.vendor !== 'Linux' && <p className="pl-6 text-[10px] text-amber-300">SSH collection is not configured for this vendor. ICMP and SNMP remain available.</p>}
               </fieldset>
 
-              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-800 pt-4">
-                <button type="button" disabled={saving} onClick={() => setDialogOpen(false)} className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-40">Cancel</button>
-                <button type="submit" disabled={saving} className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:cursor-wait disabled:opacity-60">
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-white/20 pt-4">
+                <button type="button" disabled={saving} onClick={() => setDialogOpen(false)} className="noc-button-outline px-4 py-2 text-sm hover:bg-white/5 disabled:opacity-40">Cancel</button>
+                <button type="submit" disabled={saving} className="noc-button-primary inline-flex items-center gap-1.5 px-4 py-2 text-sm hover:bg-nvidia-pressed disabled:cursor-wait disabled:opacity-60">
                   {saving ? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-slate-900/30 border-t-slate-900" /> : <Check className="h-3.5 w-3.5" />}
                   {saving ? 'Saving…' : editingName ? 'Save changes' : 'Add device'}
                 </button>

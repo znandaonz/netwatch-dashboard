@@ -53,12 +53,12 @@ export function getHealthTier(score: number): {
   textClass: string;
 } {
   if (score >= 90) {
-    return {label: 'Optimal', stroke: '#10b981', textClass: 'text-emerald-400'};
+    return {label: 'Optimal', stroke: '#76b900', textClass: 'text-nvidia'};
   }
   if (score >= 70) {
-    return {label: 'Degraded', stroke: '#f59e0b', textClass: 'text-amber-400'};
+    return {label: 'Degraded', stroke: '#ef9100', textClass: 'text-amber-400'};
   }
-  return {label: 'Critical', stroke: '#f43f5e', textClass: 'text-rose-400'};
+  return {label: 'Critical', stroke: '#e52020', textClass: 'text-rose-400'};
 }
 
 export function getUtilizationTone(value: number | null | undefined, warn = 70, crit = 85): {
@@ -66,7 +66,7 @@ export function getUtilizationTone(value: number | null | undefined, warn = 70, 
   bar: string;
 } {
   if (value === null || value === undefined) {
-    return {text: 'text-slate-400', bar: 'bg-slate-700'};
+    return {text: 'text-noc-muted', bar: 'bg-white/20'};
   }
   if (value >= crit) {
     return {text: 'text-rose-400', bar: 'bg-rose-500'};
@@ -74,5 +74,5 @@ export function getUtilizationTone(value: number | null | undefined, warn = 70, 
   if (value >= warn) {
     return {text: 'text-amber-400', bar: 'bg-amber-500'};
   }
-  return {text: 'text-slate-100', bar: 'bg-sky-500'};
+  return {text: 'text-white', bar: 'bg-nvidia'};
 }

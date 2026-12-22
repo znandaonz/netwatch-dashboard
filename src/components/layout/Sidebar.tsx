@@ -49,19 +49,19 @@ export function Sidebar({
   const criticalAlerts = overview?.alerts.critical ?? 0;
 
   const renderContent = (isMobile = false) => (
-    <div className="flex flex-col h-full bg-[#0c121e] border-r border-slate-800/90 select-none">
+    <div className="flex flex-col h-full bg-black border-r border-white/20 select-none">
       {/* Brand header */}
-      <div className="h-16 px-4 border-b border-slate-800/80 flex items-center justify-between gap-2 shrink-0">
+      <div className="h-16 px-4 border-b border-white/20 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">
+          <div className="w-8 h-8 rounded-sm bg-nvidia flex items-center justify-center text-black shrink-0">
             <Activity className="w-4 h-4" />
           </div>
           {(!collapsed || isMobile) && (
             <div className="min-w-0">
-              <div className="text-sm font-bold tracking-tight text-slate-50 truncate">
+              <div className="text-sm font-bold tracking-tight text-white truncate">
                 NetPulse NOC
               </div>
-              <div className="text-[10px] font-mono text-slate-400 uppercase tracking-wider">
+              <div className="text-[10px] text-noc-muted uppercase tracking-wider">
                 Observability v2.0
               </div>
             </div>
@@ -73,7 +73,7 @@ export function Sidebar({
             type="button"
             onClick={onCloseMobile}
             aria-label="Close navigation menu"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800/70"
+            className="min-h-10 min-w-10 p-2 rounded-sm text-noc-muted hover:text-white hover:bg-white/10"
           >
             <X className="w-4 h-4" />
           </button>
@@ -82,7 +82,7 @@ export function Sidebar({
             type="button"
             onClick={onToggleCollapse}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800/70 transition-colors"
+            className="min-h-10 min-w-10 p-2 rounded-sm text-noc-muted hover:text-white hover:bg-white/10 transition-colors"
           >
             {collapsed ? (
               <ChevronRight className="w-4 h-4" />
@@ -109,13 +109,13 @@ export function Sidebar({
                 if (isMobile) onCloseMobile();
               }}
               title={collapsed && !isMobile ? item.label : undefined}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors relative ${
+              className={`w-full min-h-11 flex items-center gap-3 px-3 py-2.5 rounded-sm text-left transition-colors relative ${
                 active
-                  ? 'bg-sky-500/12 text-sky-300 border border-sky-500/25'
-                  : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/50 border border-transparent'
+                  ? 'bg-nvidia/10 text-nvidia border-l-2 border-y border-r border-l-nvidia border-y-white/15 border-r-white/15'
+                  : 'text-noc-muted hover:text-white hover:bg-white/5 border border-transparent'
               }`}
             >
-              <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-sky-400' : 'text-slate-400'}`} />
+              <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-nvidia' : 'text-noc-muted'}`} />
               {(!collapsed || isMobile) && (
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-semibold truncate">{item.label}</div>
@@ -126,8 +126,8 @@ export function Sidebar({
                 <span
                   className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold tabular-nums shrink-0 ${
                     criticalAlerts > 0
-                      ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
-                      : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                    ? 'bg-rose-950 text-rose-200 border border-rose-500/50'
+                      : 'bg-amber-950 text-amber-200 border border-amber-500/50'
                   } ${collapsed && !isMobile ? 'absolute top-1.5 right-1.5 px-1 py-0' : ''}`}
                 >
                   {activeAlerts}
@@ -139,28 +139,28 @@ export function Sidebar({
       </nav>
 
       {/* Backend & Telemetry Provenance Footer */}
-      <div className="p-3 border-t border-slate-800/80">
+      <div className="p-3 border-t border-white/20">
         {collapsed && !isMobile ? (
           <div className="flex flex-col items-center gap-2 py-1">
             <span
               title={apiConnected ? 'Flask Backend Connected' : 'Backend Unreachable'}
               className={`w-2.5 h-2.5 rounded-full ${
-                apiConnected ? 'bg-emerald-400' : 'bg-rose-500'
+                apiConnected ? 'bg-nvidia' : 'bg-rose-500'
               }`}
             />
           </div>
         ) : (
-          <div className="p-3 rounded-lg bg-[#090d16] border border-slate-800/80 space-y-2 text-[11px]">
+          <div className="p-3 rounded-sm bg-noc-surface border border-white/15 space-y-2 text-xs">
             <div className="flex items-center justify-between">
               <span className="text-slate-400 font-medium">Flask Collector</span>
               <span
                 className={`font-mono font-semibold flex items-center gap-1.5 ${
-                  apiConnected ? 'text-emerald-400' : 'text-rose-400'
+                  apiConnected ? 'text-nvidia' : 'text-rose-400'
                 }`}
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
-                    apiConnected ? 'bg-emerald-400' : 'bg-rose-400'
+                    apiConnected ? 'bg-nvidia' : 'bg-rose-400'
                   }`}
                 />
                 {apiConnected ? 'ONLINE' : 'ERROR'}
@@ -171,15 +171,15 @@ export function Sidebar({
               <>
                 <div className="flex items-center justify-between text-slate-400">
                   <span>Telemetry Mix</span>
-                  <span className="font-mono text-slate-200">
-                    <span className="text-emerald-400">{overview.live_devices}L</span>
-                    <span className="text-slate-600 mx-1">/</span>
+                  <span className="text-white tabular-nums">
+                    <span className="text-nvidia">{overview.live_devices}L</span>
+                    <span className="text-noc-muted mx-1">/</span>
                     <span className="text-amber-400">{overview.simulated_devices}S</span>
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-slate-400">
                   <span>Poll Interval</span>
-                  <span className="font-mono text-slate-300">
+                  <span className="text-white tabular-nums">
                     {overview.poll_interval_seconds}s
                   </span>
                 </div>

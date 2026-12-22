@@ -31,7 +31,7 @@ export function AlertsPage({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-[#0f1623] border border-slate-800/90">
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-sm bg-noc-surface border border-white/20">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-slate-400 font-medium mr-1">Status:</span>
           {(['all', 'active', 'acknowledged', 'resolved'] as const).map((st) => (
@@ -39,10 +39,10 @@ export function AlertsPage({
               key={st}
               type="button"
               onClick={() => setStatusFilter(st)}
-              className={`px-2.5 py-1 rounded-md text-xs font-mono uppercase transition-colors cursor-pointer ${
+              className={`noc-tab min-h-10 px-3 py-2 text-xs font-bold uppercase transition-colors cursor-pointer ${
                 statusFilter === st
-                  ? 'bg-slate-800 text-sky-300 border border-slate-700'
-                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                  ? 'bg-nvidia text-black border border-nvidia'
+                  : 'text-noc-muted hover:text-white border border-transparent'
               }`}
             >
               {st}
@@ -57,10 +57,10 @@ export function AlertsPage({
               key={sev}
               type="button"
               onClick={() => setSeverityFilter(sev)}
-              className={`px-2.5 py-1 rounded-md text-xs font-mono uppercase transition-colors cursor-pointer ${
+              className={`noc-tab min-h-10 px-3 py-2 text-xs font-bold uppercase transition-colors cursor-pointer ${
                 severityFilter === sev
-                  ? 'bg-slate-800 text-sky-300 border border-slate-700'
-                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                  ? 'bg-nvidia text-black border border-nvidia'
+                  : 'text-noc-muted hover:text-white border border-transparent'
               }`}
             >
               {sev}

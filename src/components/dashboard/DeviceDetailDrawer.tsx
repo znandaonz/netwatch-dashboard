@@ -125,19 +125,19 @@ export function DeviceDetailDrawer({
       {
         label: 'CPU 5s (%)',
         data: history.map((h) => (h.reachable ? h.cpu_5s : null)),
-        color: '#38bdf8',
-        fillColor: 'rgba(56, 189, 248, 0.12)',
+        color: '#76b900',
+        fillColor: 'rgba(118, 185, 0, 0.12)',
       },
       {
         label: 'CPU 1m (%)',
         data: history.map((h) => (h.reachable ? h.cpu_1m : null)),
-        color: '#10b981',
+        color: '#a7a7a7',
         dashed: true,
       },
       {
         label: 'Memory (%)',
         data: history.map((h) => (h.reachable ? (h.memory_pct ?? null) : null)),
-        color: '#8b5cf6',
+                color: '#a7a7a7',
         dashed: true,
       },
     ],
@@ -153,7 +153,7 @@ export function DeviceDetailDrawer({
       <div className="fixed inset-0 bg-black/65 backdrop-blur-xs" onClick={onClose} />
       <aside
         aria-label={`Device inspector for ${deviceName}`}
-        className="relative z-10 w-full max-w-2xl h-full bg-[#0c121e] border-l border-slate-800 shadow-2xl flex flex-col animate-drawer-in"
+        className="relative z-10 w-full max-w-2xl h-full bg-noc-surface border-l border-white/25 flex flex-col animate-drawer-in"
       >
         {/* Header */}
         <div className="px-4 sm:px-6 py-4 border-b border-slate-800 flex items-center justify-between gap-3 shrink-0">
@@ -177,7 +177,7 @@ export function DeviceDetailDrawer({
               type="button"
               onClick={() => void handleRunDiagnostics()}
               disabled={diagnosing}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-60 border border-slate-700 text-xs font-semibold text-slate-100 transition-colors cursor-pointer whitespace-nowrap"
+              className="noc-button-outline inline-flex min-h-10 items-center gap-1.5 px-3 py-2 text-xs hover:bg-white/10 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Activity className={`w-3.5 h-3.5 text-sky-400 ${diagnosing ? 'animate-pulse' : ''}`} />
               <span>{diagnosing ? 'Diagnosing...' : 'Run Diagnostics'}</span>
@@ -186,7 +186,7 @@ export function DeviceDetailDrawer({
               type="button"
               onClick={handlePollSingle}
               disabled={polling}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-xs font-semibold text-white transition-colors cursor-pointer whitespace-nowrap"
+              className="noc-button-primary inline-flex min-h-10 items-center gap-1.5 px-3 py-2 text-xs hover:bg-nvidia-pressed disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${polling ? 'animate-spin' : ''}`} />
               <span>{polling ? 'Polling...' : 'Poll Node'}</span>
@@ -195,7 +195,7 @@ export function DeviceDetailDrawer({
               type="button"
               onClick={onClose}
               aria-label="Close device inspector"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+              className="min-h-10 min-w-10 p-2 rounded-sm text-noc-muted hover:text-white hover:bg-white/10"
             >
               <X className="w-4 h-4" />
             </button>
@@ -223,7 +223,7 @@ export function DeviceDetailDrawer({
                     <span
                       className={`px-2 py-0.5 rounded border font-semibold uppercase tracking-wider ${
                         diagnostics.overall === 'healthy'
-                          ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
+                          ? 'bg-nvidia/10 text-nvidia border-nvidia/40'
                           : diagnostics.overall === 'degraded'
                             ? 'bg-amber-500/10 text-amber-300 border-amber-500/25'
                             : 'bg-rose-500/10 text-rose-300 border-rose-500/25'
@@ -308,7 +308,7 @@ export function DeviceDetailDrawer({
                 </div>
                 <div className="p-3 rounded-lg bg-[#131c2e] border border-slate-800">
                   <div className="text-[10px] font-mono uppercase text-slate-400">Memory</div>
-                  <div className="text-sm font-bold font-mono text-violet-300 mt-1">
+                  <div className="text-sm font-bold font-mono text-white mt-1">
                     {formatPercent(latest?.memory_pct)}
                   </div>
                 </div>

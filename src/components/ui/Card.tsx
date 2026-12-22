@@ -8,7 +8,7 @@ interface CardProps {
 export function Card({children, className = ''}: CardProps) {
   return (
     <section
-      className={`min-w-0 overflow-hidden rounded-xl bg-[#0f1623] border border-slate-800/90 shadow-sm ${className}`}
+      className={`noc-card min-w-0 ${className}`}
     >
       {children}
     </section>
@@ -26,16 +26,16 @@ interface CardHeaderProps {
 export function CardHeader({title, subtitle, icon, right, className = ''}: CardHeaderProps) {
   return (
     <div
-      className={`px-5 py-4 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-3 ${className}`}
+      className={`noc-card-header px-5 py-4 pl-6 flex flex-wrap items-center justify-between gap-3 ${className}`}
     >
       <div className="min-w-0 flex items-center gap-2.5">
-        {icon && <span className="text-sky-400 shrink-0">{icon}</span>}
+        {icon && <span className="text-nvidia shrink-0">{icon}</span>}
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold tracking-tight text-slate-100 truncate">
+          <h2 className="text-base font-bold tracking-tight text-white truncate">
             {title}
           </h2>
           {subtitle && (
-            <p className="text-xs text-slate-400 font-mono truncate mt-0.5">{subtitle}</p>
+            <p className="text-xs text-noc-muted truncate mt-0.5">{subtitle}</p>
           )}
         </div>
       </div>

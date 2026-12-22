@@ -62,19 +62,19 @@ export function AnalyticsPage({devices, initialDevice}: AnalyticsPageProps) {
       {
         label: 'CPU 5s (%)',
         data: history.map((r) => (r.reachable ? r.cpu_5s : null)),
-        color: '#38bdf8',
-        fillColor: 'rgba(56, 189, 248, 0.12)',
+        color: '#76b900',
+        fillColor: 'rgba(118, 185, 0, 0.12)',
       },
       {
         label: 'CPU 1m (%)',
         data: history.map((r) => (r.reachable ? r.cpu_1m : null)),
-        color: '#10b981',
+        color: '#a7a7a7',
         dashed: true,
       },
       {
         label: 'Memory (%)',
         data: history.map((r) => (r.reachable ? (r.memory_pct ?? null) : null)),
-        color: '#8b5cf6',
+        color: '#ffffff',
       },
     ],
     [history],
@@ -85,14 +85,14 @@ export function AnalyticsPage({devices, initialDevice}: AnalyticsPageProps) {
       {
         label: 'Latency (ms)',
         data: history.map((r) => (r.reachable ? (r.latency_ms ?? null) : null)),
-        color: '#22d3ee',
-        fillColor: 'rgba(34, 211, 238, 0.10)',
+        color: '#76b900',
+        fillColor: 'rgba(118, 185, 0, 0.10)',
         yAxisID: 'y' as const,
       },
       {
         label: 'Packet Loss (%)',
         data: history.map((r) => r.packet_loss_pct ?? null),
-        color: '#f43f5e',
+        color: '#e52020',
         dashed: true,
         yAxisID: 'y1' as const,
       },
@@ -109,8 +109,8 @@ export function AnalyticsPage({devices, initialDevice}: AnalyticsPageProps) {
             ? Number((r.rx_bps / 1e6).toFixed(2))
             : null,
         ),
-        color: '#38bdf8',
-        fillColor: 'rgba(56, 189, 248, 0.12)',
+        color: '#76b900',
+        fillColor: 'rgba(118, 185, 0, 0.12)',
       },
       {
         label: 'TX (Mbps)',
@@ -119,7 +119,7 @@ export function AnalyticsPage({devices, initialDevice}: AnalyticsPageProps) {
             ? Number((r.tx_bps / 1e6).toFixed(2))
             : null,
         ),
-        color: '#10b981',
+        color: '#a7a7a7',
       },
     ],
     [history],
@@ -129,7 +129,7 @@ export function AnalyticsPage({devices, initialDevice}: AnalyticsPageProps) {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl bg-[#0f1623] border border-slate-800/90">
+      <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-sm bg-noc-surface border border-white/20">
         <div className="flex flex-wrap items-center gap-3">
           <label htmlFor="analytics-device-select" className="text-xs font-medium text-slate-400">
             Target Device
@@ -138,7 +138,7 @@ export function AnalyticsPage({devices, initialDevice}: AnalyticsPageProps) {
             id="analytics-device-select"
             value={selectedName}
             onChange={(e) => setSelectedName(e.target.value)}
-            className="px-3 py-1.5 rounded-lg bg-[#090d16] border border-slate-700 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
+            className="noc-field px-3 py-2 text-sm focus:outline-none"
           >
             {devices.map((d) => (
               <option key={d.device_name} value={d.device_name}>
@@ -168,7 +168,7 @@ export function AnalyticsPage({devices, initialDevice}: AnalyticsPageProps) {
               />
               <div className="p-4">
                 {loading && history.length === 0 ? (
-                  <div className="h-60 rounded-lg bg-slate-800/40 animate-pulse" />
+                  <div className="h-60 rounded-sm bg-white/10 animate-pulse" />
                 ) : (
                   <TimeSeriesChart labels={labels} series={cpuMemSeries} yUnit="%" yMax={100} />
                 )}

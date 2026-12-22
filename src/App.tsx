@@ -139,7 +139,7 @@ export default function App() {
   }, [devices, statusFilter, searchQuery]);
 
   return (
-    <div className="min-h-screen bg-[#090d16] text-slate-100 font-sans flex">
+    <div className="min-h-screen bg-noc-black text-white font-sans flex">
       <Sidebar
         activeSection={activeSection}
         onSelectSection={setActiveSection}
@@ -163,7 +163,7 @@ export default function App() {
           overview={overview}
         />
 
-        <main className="flex-1 px-4 sm:px-6 py-6 max-w-[1600px] w-full mx-auto space-y-6">
+        <main className="flex-1 px-3 sm:px-6 py-5 sm:py-8 max-w-[1408px] w-full mx-auto space-y-6 sm:space-y-8">
           {apiError && (
             <ApiErrorBanner
               message={apiError}
